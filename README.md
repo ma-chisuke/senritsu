@@ -11,7 +11,7 @@ Every step and every resource share one time axis, so you can see at a glance wh
 </picture>
 
 > [!NOTE]
-> senritsu is an early prototype. There is no release yet, and the report and the inputs can still change.
+> senritsu is at an early stage. The report and the inputs can still change between versions.
 
 ## Usage
 
@@ -22,7 +22,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: ma-chisuke/senritsu@main
+      - uses: ma-chisuke/senritsu@v0.1.0
       # your usual steps
 ```
 

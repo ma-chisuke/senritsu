@@ -11,7 +11,7 @@ senritsu は、GitHub Actions のジョブで、どのステップが runner の
 </picture>
 
 > [!NOTE]
-> senritsu は試作の段階で、リリースはまだない。レポートの形や入力は変わることがある。
+> senritsu はまだ初期の段階で、レポートの形や入力はバージョンによって変わることがある。
 
 ## 使い方
 
@@ -22,7 +22,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: ma-chisuke/senritsu@main
+      - uses: ma-chisuke/senritsu@v0.1.0
       # 以降は普段のステップ
 ```
 
