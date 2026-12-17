@@ -1,11 +1,12 @@
 /* global CLIENT_JS */
 import { renderChart } from "./chart.js";
 import { bytes, duration, escapeHtml, percent } from "./format.js";
+import { LIMITS, limitLabel, limitOf } from "./limit.js";
 import { pointsIn, summarize } from "./stats.js";
 
 const CSS = `
-:root{color-scheme:light;--page:#f7f7f7;--surface:#fff;--ink:#191919;--ink2:#666;--grid:#e6e6e6;--band:#19191909;--block:#e3e3e3;--block-hover:#d2d2d2;--s1:#257de0;--s2:#f47230;--critical:#dc3c3d}
-@media (prefers-color-scheme:dark){:root{color-scheme:dark;--page:#111;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;--grid:#303030;--band:#ffffff0a;--block:#383838;--block-hover:#4a4a4a;--s1:#338ced;--s2:#e76624}}
+:root{color-scheme:light;--page:#f7f7f7;--surface:#fff;--ink:#191919;--ink2:#666;--grid:#e6e6e6;--band:#19191909;--block:#e3e3e3;--block-hover:#d2d2d2;--s1:#257de0;--s2:#f47230;--s3:#00b894;--critical:#dc3c3d}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--page:#111;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;--grid:#303030;--band:#ffffff0a;--block:#383838;--block-hover:#4a4a4a;--s1:#338ced;--s2:#e76624;--s3:#00a888}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--page);color:var(--ink);font:14px/1.5 system-ui,sans-serif}
 main{max-width:1400px;margin:0 auto;padding:24px}
@@ -35,9 +36,9 @@ svg .tick{font-variant-numeric:tabular-nums}
 .step.failed rect{stroke:var(--critical);stroke-width:1.5}
 html.js .step{cursor:pointer}
 .line{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
-line.s1,line.s2{stroke-width:2}
-.s1{stroke:var(--s1)}.s2{stroke:var(--s2)}
-.area{opacity:.1}.a1{fill:var(--s1)}.a2{fill:var(--s2)}
+line.s1,line.s2,line.s3{stroke-width:2}
+.s1{stroke:var(--s1)}.s2{stroke:var(--s2)}.s3{stroke:var(--s3)}
+.area{opacity:.1}.a1{fill:var(--s1)}.a2{fill:var(--s2)}.a3{fill:var(--s3)}
 .cross[hidden]{display:none}
 .cross{stroke:var(--ink2);pointer-events:none}
 .selection{fill:var(--s1);opacity:.15;pointer-events:none}
@@ -46,26 +47,35 @@ line.s1,line.s2{stroke-width:2}
 #tip .row{display:flex;align-items:center;gap:8px}
 #tip b{font-weight:600;min-width:72px;font-variant-numeric:tabular-nums}
 #tip span{color:var(--ink2)}
-.key{width:12px;height:2px;background:var(--s1)}.k2{background:var(--s2)}
+.key{width:12px;height:2px;background:var(--s1)}.k2{background:var(--s2)}.k3{background:var(--s3)}
+.help{margin:16px 0 0;padding:0 12px;list-style:none;font-size:13px}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
 th{font-weight:600;color:var(--ink2);text-align:right;white-space:nowrap}
 td{text-align:right;white-space:nowrap}
 th,td{padding:8px 12px;border-bottom:1px solid var(--grid)}
 tr:last-child td{border-bottom:0}
 th:nth-child(2),td:nth-child(2){text-align:left;white-space:normal;min-width:200px;overflow-wrap:anywhere}
+th:nth-child(4),td:nth-child(4){text-align:left}
 html.js td button{text-align:left;text-decoration:underline;text-decoration-color:var(--ink2);text-underline-offset:3px}
 html:not(.js) td button{pointer-events:none}
 `;
 
 function table(data) {
+  const found = new Set();
   const rows = data.steps.map((s, i) => {
-    const v = summarize(pointsIn(data.points, s.start, s.end));
+    const points = pointsIn(data.points, s.start, s.end);
+    const v = summarize(points);
+    const limit = limitOf(points, data.cores);
+    if (limit) found.add(limit);
     const cells = v
       ? [percent(v.cpuMean), percent(v.cpuMax), bytes(v.memMax), bytes(v.rx), bytes(v.tx), bytes(v.read), bytes(v.write)]
       : Array(7).fill("–");
-    return `<tr><td class="muted">${i + 1}</td><td><button type="button" data-step="${i}">${s.failed ? "✕ Failed: " : ""}${escapeHtml(s.name)}</button></td><td>${escapeHtml(duration(s.end - s.start))}</td>${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`;
+    return `<tr><td class="muted">${i + 1}</td><td><button type="button" data-step="${i}">${s.failed ? "✕ Failed: " : ""}${escapeHtml(s.name)}</button></td><td>${escapeHtml(duration(s.end - s.start))}</td><td>${limitLabel(limit)}</td>${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`;
   });
-  return `<table><thead><tr><th>#</th><th>Step</th><th>Time</th><th>CPU avg</th><th>CPU max</th><th>Memory max</th><th>Downloaded</th><th>Uploaded</th><th>Disk read</th><th>Disk written</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
+  const help = Object.keys(LIMITS)
+    .filter((key) => found.has(key))
+    .map((key) => `<li><strong>${LIMITS[key].label}</strong>: ${LIMITS[key].help}</li>`);
+  return `<table><thead><tr><th>#</th><th>Step</th><th>Time</th><th>Limited by</th><th>CPU avg</th><th>CPU max</th><th>Memory max</th><th>Downloaded</th><th>Uploaded</th><th>Disk read</th><th>Disk written</th></tr></thead><tbody>${rows.join("")}</tbody></table>${help.length > 0 ? `<ul class="help muted">${help.join("")}</ul>` : ""}`;
 }
 
 export function renderReport(data) {

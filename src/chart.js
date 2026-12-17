@@ -12,6 +12,21 @@ const AXIS_HEIGHT = 28;
 
 const rate = (v) => `${bytes(v)}/s`;
 
+// The share of time in which at least one task was held up. Not every kernel reports it.
+const WAITS = {
+  title: "Waiting for",
+  series: [
+    { key: "waitCpu", label: "CPU" },
+    { key: "waitIo", label: "Disk" },
+    { key: "waitMemory", label: "Memory" },
+  ],
+  max: 100,
+  format: percent,
+  note: "Share of time in which any task was waiting",
+};
+const hasWaits = (data) =>
+  data.points.every((p) => WAITS.series.every((s) => Number.isFinite(p[s.key])));
+
 export function panels(data) {
   return [
     {
@@ -19,10 +34,8 @@ export function panels(data) {
       series: [{ key: "cpu", label: "CPU" }],
       max: 100,
       format: percent,
-      reference:
-        data.cores > 1
-          ? { value: 100 / data.cores, label: `1 core = ${percent(100 / data.cores)}` }
-          : null,
+      reference: data.cores > 1 ? { value: 100 / data.cores } : null,
+      note: data.cores > 1 ? `Dashed line: 1 core = ${percent(100 / data.cores)}` : "",
     },
     {
       title: "Memory",
@@ -46,6 +59,7 @@ export function panels(data) {
       ],
       format: rate,
     },
+    ...(hasWaits(data) ? [WAITS] : []),
   ];
 }
 
@@ -107,7 +121,7 @@ export function layout(data, width, from = data.start, to = data.end) {
     x: (t) => LEFT + ((t - from) / span) * plot,
     time: (x) => from + ((x - LEFT) / plot) * span,
     top: STRIP_TOP + STRIP_HEIGHT,
-    bottom: STRIP_TOP + STRIP_HEIGHT + 4 * (PANEL_GAP + PANEL_HEIGHT),
+    bottom: STRIP_TOP + STRIP_HEIGHT + panels(data).length * (PANEL_GAP + PANEL_HEIGHT),
   };
 }
 
@@ -166,9 +180,9 @@ export function renderChart(data, { width, from = data.start, to = data.end }) {
     if (panel.reference) {
       const ry = f(y(panel.reference.value));
       out.push(`<line class="reference" x1="${LEFT}" x2="${LEFT + plot}" y1="${ry}" y2="${ry}"/>`);
-      out.push(
-        `<text x="${LEFT + plot}" y="${y0 - 12}" text-anchor="end">Dashed line: ${panel.reference.label}</text>`,
-      );
+    }
+    if (panel.note) {
+      out.push(`<text x="${LEFT + plot}" y="${y0 - 12}" text-anchor="end">${panel.note}</text>`);
     }
     const points = thin(visible, keys, Math.max(50, Math.floor(plot / 2)));
     if (points.length === 0) return;
@@ -190,5 +204,5 @@ export function renderChart(data, { width, from = data.start, to = data.end }) {
     );
   }
   const height = bottom + AXIS_HEIGHT;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="CPU, memory, network and disk use over time, divided by step. The table below has the same figures per step.">${out.join("")}<line class="cross" y1="${top}" y2="${bottom}" hidden=""/></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="CPU, memory, network and disk use over time, divided by step. The table below sums up each step.">${out.join("")}<line class="cross" y1="${top}" y2="${bottom}" hidden=""/></svg>`;
 }

@@ -1,4 +1,5 @@
 import { bytes, duration, escapeHtml, percent } from "./format.js";
+import { limitLabel, limitOf } from "./limit.js";
 import { pointsIn, summarize } from "./stats.js";
 
 const BLOCKS = "▁▂▃▄▅▆▇█";
@@ -33,13 +34,13 @@ export function renderSummary(data, reportUrl) {
     .filter((s) => s.points.length > 0);
   if (rows.length > 0) {
     lines.push(
-      "| Step | Time | CPU avg / max | CPU over time | Memory max | Downloaded | Disk written |",
-      "|---|--:|--:|---|--:|--:|--:|",
+      "| Step | Time | Limited by | CPU avg / max | CPU over time | Memory max | Downloaded | Disk written |",
+      "|---|--:|---|--:|---|--:|--:|--:|",
     );
     for (const s of rows) {
       const v = summarize(s.points);
       lines.push(
-        `| ${s.failed ? "❌ " : ""}${cell(s.name)} | ${duration(s.end - s.start)} | ${percent(v.cpuMean)} / ${percent(v.cpuMax)} | \`${sparkline(s.points.map((p) => p.cpu))}\` | ${bytes(v.memMax)} | ${bytes(v.rx)} | ${bytes(v.write)} |`,
+        `| ${s.failed ? "❌ " : ""}${cell(s.name)} | ${duration(s.end - s.start)} | ${limitLabel(limitOf(s.points, cores))} | ${percent(v.cpuMean)} / ${percent(v.cpuMax)} | \`${sparkline(s.points.map((p) => p.cpu))}\` | ${bytes(v.memMax)} | ${bytes(v.rx)} | ${bytes(v.write)} |`,
       );
     }
     const hidden = steps.length - rows.length;

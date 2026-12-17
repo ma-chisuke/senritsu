@@ -79,7 +79,7 @@ function show(event) {
       const row = add(tip, "div", "", "row");
       add(row, "i", "", `key k${n + 1}`);
       add(row, "b", panel.format(p[s.key]));
-      add(row, "span", panel.series.length > 1 ? `${panel.title} ${s.label.toLowerCase()}` : panel.title);
+      add(row, "span", panel.series.length > 1 ? `${panel.title} ${s.label === "CPU" ? s.label : s.label.toLowerCase()}` : panel.title);
     });
   }
   tip.hidden = false;

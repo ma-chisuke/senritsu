@@ -7,7 +7,7 @@ Every step and every resource share one time axis, so you can see at a glance wh
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/report-dark.png">
-  <img alt="A report: the steps of a Go build run along the top, with CPU, memory, network and disk charts below them on the same time axis. CPU stays near 100% during the build." src="docs/report-light.png">
+  <img alt="A report: the steps of a Go build run along the top, with CPU, memory, network, disk and wait time charts below them on the same time axis. CPU stays near 100% during the build, and tasks wait for the CPU." src="docs/report-light.png">
 </picture>
 
 > [!NOTE]
@@ -40,8 +40,21 @@ Without it, the report still has the charts, but they are not divided into steps
 
 When the job ends, senritsu adds two things to the run:
 
-- **A table in the job summary** with the time, CPU, memory, network and disk use of each step.
+- **A table in the job summary** with the time, CPU, memory, network and disk use of each step, and what limited it.
 - **An HTML report**, linked from the summary. It opens in the browser without unzipping. Point at the charts to read the values, and select a step or drag across the charts to zoom in.
+
+The **Limited by** column names what held a step back for at least half of its time:
+
+| Value | Meaning |
+|---|---|
+| CPU | All cores were busy. |
+| One core | About one core was busy, so more cores would probably not help. |
+| Disk | Tasks were waiting for the disk. |
+| Memory | Tasks were waiting for memory to be freed. |
+| Network? | The network was busy and nothing else was. This is a guess, because Linux does not measure waiting for the network. |
+| Runner idle | The step slept or waited for something outside the runner, such as a slow server. |
+| Mixed | No single cause covered half of the time. |
+| – | The step was too short to tell (under about 3 seconds). |
 
 The report is an artifact of your own repository. senritsu sends nothing to any other service.
 

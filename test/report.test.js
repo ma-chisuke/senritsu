@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderChart } from "../src/chart.js";
+import { limitOf } from "../src/limit.js";
 import { parseSample } from "../src/proc.js";
 import { pointsIn, readLog, summarize, toPoints } from "../src/stats.js";
 import { toSteps } from "../src/steps.js";
@@ -52,6 +53,33 @@ test("closes the running step at the end and drops this post step and steps that
   assert.deepEqual(steps.map((s) => [s.name, (s.end - s.start) / 1000, s.failed]), [["a", 5, true], ["Run o/b@3d3c42e", 4, false]]);
 });
 
+const quiet = { dt: 1000, cpu: 2, rx: 0, tx: 0, waitCpu: 0, waitMemory: 0, waitIo: 0 };
+const limit = (...points) => limitOf(points.map((p) => ({ ...quiet, ...p })), 4);
+
+test("names the cause that covers at least half of a step", () => {
+  assert.equal(limit({}, {}, {}), "idle");
+  assert.equal(limit({ cpu: 25 }, { cpu: 26 }, { cpu: 31 }), "oneCore");
+  assert.equal(limit({ cpu: 70 }, { cpu: 100, waitIo: 60 }, { cpu: 99 }), "cpu");
+  assert.equal(limit({ waitIo: 1 }, { waitIo: 91 }, { waitIo: 55 }), "disk");
+  assert.equal(limit({ rx: 60e6 }, { rx: 90e6 }, {}), "network");
+  assert.equal(limit({ cpu: 100, waitMemory: 50 }, { waitMemory: 30 }, {}), "memory");
+  assert.equal(limit({ cpu: 100 }, { waitIo: 90 }, {}), "mixed");
+});
+
+test("does not name a cause that it cannot know", () => {
+  assert.equal(limit({ cpu: 100 }, { cpu: 100 }), null);
+  assert.equal(limitOf([], 4), null);
+  const unknown = { waitCpu: null, waitMemory: null, waitIo: null };
+  assert.equal(limit(unknown, unknown, unknown), "mixed");
+});
+
+test("draws the wait times only when the kernel reports them", () => {
+  const job = { start: 0, end: 1000, cores: 4, memTotal: 1, steps: [] };
+  const chart = (p) => renderChart({ ...job, points: [{ ...quiet, t: 1000, mem: 0, read: 0, write: 0, ...p }] }, { width: 1000 });
+  assert.ok(chart({}).includes("Waiting for"));
+  assert.ok(!chart({ waitIo: null }).includes("Waiting for"));
+});
+
 const hostile = `</script><img src=x onerror=alert(1)> | \`x\``;
 const data = {
   job: hostile, workflow: "w", repository: "o/r", runUrl: "u", start: 0, end: 3000, cores: 4, memTotal: 16e9, note: "",
@@ -63,7 +91,7 @@ test("step names cannot break out of the chart or the summary", () => {
   assert.ok(!renderChart(data, { width: 1000 }).includes("<img"));
   const row = renderSummary(data, "").split("\n").find((l) => l.includes("3s |"));
   assert.ok(!row.includes("<img"));
-  assert.equal(row.split("|").length, 9);
+  assert.equal(row.split("|").length, 10);
 });
 
 test("sparkline keeps its width", () => {
