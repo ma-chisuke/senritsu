@@ -42,7 +42,7 @@ senritsu has not reached version 1 yet. Until then, a release that raises the mi
 
 When the job ends, senritsu adds three things to the run:
 
-- **A table in the job summary** with the time, CPU, memory, network and disk use of each step, and what limited it. Above it is the free disk space at its lowest, with a warning when it fell below 5% of the disk or 1 GB.
+- **A table in the job summary** with the time, CPU, memory, network and disk use of each step, and what limited it. Above it is the most of the disk that was in use and the free space at that time, with a warning when the free space fell below 5% of the disk or 1 GB.
 - **An HTML report**, linked from the summary. It opens in the browser without unzipping. Point at the charts to read the values, and select a step or drag across the charts to zoom in.
 
 - **The numbers as JSON**, for scripts and AI agents. It holds the totals and the "Limited by" value of each step, and every sample. Units are in the field names, such as `cpuPercent` or `diskWrittenBytes`, and the file explains the less obvious fields in `definitions`.
@@ -84,7 +84,7 @@ The report is an artifact of your own repository. senritsu sends nothing to any 
 - GitHub reports step times in whole seconds, so the line between two steps can be off by up to about a second. Steps shorter than a second are usually not measured, and their use is counted in a neighboring step.
 - Wait times are read for the runner's top cgroup, such as `/system.slice`. It holds the containers that Docker starts, but not the kernel's own threads, which write files out to disk long after a step wrote them. In a job that runs in a container (`container:`), they are read for that container. Where no such cgroup can be read, the wait times are for the whole machine, and such late writes can make an idle step look limited by the disk.
 - Memory is that of the whole runner. A memory limit on a container that a step starts, such as `docker run --memory`, is not seen, and a step that runs out of memory inside such a container can look like "Runner idle".
-- The disk space is that of the disk that holds the workspace.
+- The disk space is that of the disk that holds the workspace. Most of what is in use is what the runner image came with, such as tools and SDKs: 40 to 60 GB on GitHub's runners. That is why the report shows the share in use, not the amount.
 - Steps that run at the same time, as background steps or in a parallel group, get rows of their own on the timeline. Their resource use cannot be told apart, so the figures of such a step are for the whole runner. The table marks them, and the JSON lists them in `ranWithSteps`.
 - If the runner itself dies, for example when it runs out of memory, there is no report.
 

@@ -48,6 +48,8 @@ export function toPoints(samples) {
       waitMemory: waiting("memory"),
       waitIo: waiting("io"),
       diskUsed: b.diskFree === null ? null : b.diskSize - b.diskFree,
+      // Most of it is what the runner image came with, so the share is what tells how close it is to full.
+      diskUse: b.diskFree === null || !(b.diskSize > 0) ? null : round((100 * (b.diskSize - b.diskFree)) / b.diskSize),
     });
   }
   return points;

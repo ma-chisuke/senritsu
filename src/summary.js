@@ -27,10 +27,12 @@ const cell = (s) => escapeHtml(s.replace(/\s+/g, " ")).replace(/[|\\`*_[\]~$@#]/
 export const lowDisk = ({ diskFreeMin, diskSize }) =>
   diskFreeMin !== null && diskFreeMin !== undefined && diskFreeMin < Math.max(1e9, diskSize * 0.05);
 
-export const diskFact = ({ diskFreeMin, diskSize }) =>
-  diskFreeMin === null || diskFreeMin === undefined
-    ? null
-    : `${bytes(diskSize)} disk, ${bytes(diskFreeMin)} free at the lowest`;
+/** The most of the disk that was in use, in %. Most of it is what the runner image came with. */
+export const diskUseMax = ({ diskFreeMin, diskSize }) =>
+  diskFreeMin === null || diskFreeMin === undefined || !(diskSize > 0) ? null : (100 * (diskSize - diskFreeMin)) / diskSize;
+
+export const diskFact = (data) =>
+  diskUseMax(data) === null ? null : `disk ${percent(diskUseMax(data))} used at most, ${bytes(data.diskFreeMin)} free`;
 
 export function renderSummary(data, reportUrl, jsonUrl = "") {
   const { job, points, steps, cores, memTotal } = data;

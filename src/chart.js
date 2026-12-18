@@ -60,13 +60,13 @@ export function panels(data) {
       ],
       format: rate,
     },
-    ...(data.points.every((p) => Number.isFinite(p.diskUsed))
+    ...(data.points.every((p) => Number.isFinite(p.diskUse))
       ? [
           {
             title: "Disk space used",
-            series: [{ key: "diskUsed", label: "Disk space used" }],
-            max: data.diskSize,
-            format: bytes,
+            series: [{ key: "diskUse", label: "Disk space used" }],
+            max: 100,
+            format: percent,
             note: `Free at the lowest: ${bytes(data.diskFreeMin)}`,
           },
         ]

@@ -94,10 +94,14 @@ test("warns when the disk runs low, and draws its space only when it was measure
   assert.equal(lowDisk({ diskSize: 10e9, diskFreeMin: 0.9e9 }), true);
   assert.equal(lowDisk({ diskSize: null, diskFreeMin: null }), false);
   const job = { start: 0, end: 1000, cores: 4, memTotal: 1, steps: [], diskSize: 150e9, diskFreeMin: 5e9 };
-  const point = { ...quiet, t: 1000, mem: 0, read: 0, write: 0, diskUsed: 145e9 };
+  const point = { ...quiet, t: 1000, mem: 0, read: 0, write: 0, diskUsed: 145e9, diskUse: 96.7 };
   assert.ok(renderChart({ ...job, points: [point] }, { width: 1000 }).includes("Free at the lowest: 5.0 GB"));
-  assert.ok(!renderChart({ ...job, points: [{ ...point, diskUsed: null }] }, { width: 1000 }).includes("Disk space"));
-  assert.ok(renderSummary({ ...job, job: "j", points: [point] }, "").includes("[!WARNING]"));
+  assert.ok(!renderChart({ ...job, points: [{ ...point, diskUsed: null, diskUse: null }] }, { width: 1000 }).includes("Disk space"));
+  const summary = renderSummary({ ...job, job: "j", points: [point] }, "");
+  assert.ok(summary.includes("[!WARNING]"));
+  assert.ok(summary.includes("disk 97% used at most, 5.0 GB free"));
+  const json = toJson({ ...job, job: "j", workflow: "w", repository: "o/r", runUrl: "u", note: "", points: [point] });
+  assert.deepEqual([json.runner.diskUsedMaxPercent, json.samples[0].diskUsedPercent], [96.7, 96.7]);
 });
 
 test("writes the numbers with their units, and null for what was not measured", () => {
@@ -137,7 +141,7 @@ test("sparkline keeps its width", () => {
 test("handles a job of many hours", () => {
   // 120,000 samples: 33 hours at one sample a second, or under 7 hours at the shortest interval.
   const n = 120_000;
-  const points = Array.from({ length: n }, (_, i) => ({ ...quiet, t: (i + 1) * 1000, mem: 1, read: 1, write: 1, diskUsed: 1 }));
+  const points = Array.from({ length: n }, (_, i) => ({ ...quiet, t: (i + 1) * 1000, mem: 1, read: 1, write: 1, diskUsed: 1, diskUse: 50 }));
   const job = { ...data, job: "long", end: n * 1000, diskSize: 2, diskFreeMin: 1, points, steps: [{ name: "long", start: 0, end: n * 1000, failed: false }] };
   globalThis.CLIENT_JS = ""; // The build puts the browser code here.
   assert.doesNotThrow(() => renderReport(job));

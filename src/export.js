@@ -2,6 +2,7 @@
 // file can be read without this code.
 import { LIMITS, limitOf } from "./limit.js";
 import { alongside } from "./overlap.js";
+import { diskUseMax } from "./summary.js";
 import { pointsIn, summarize } from "./stats.js";
 
 export const FORMAT = "senritsu/2";
@@ -14,7 +15,8 @@ const DEFINITIONS = {
   waitScope:
     "Where wait times were read: a cgroup such as /system.slice (the runner and Docker's containers, without the kernel's own threads), / for the job's own container, or system for the whole machine.",
   memoryUsedBytes: "MemTotal minus MemAvailable.",
-  diskUsedBytes: "Used space on the disk that holds the workspace.",
+  diskUsedBytes: "Used space on the disk that holds the workspace. Most of it is what the runner image came with.",
+  diskUsedPercent: "Share of the disk that holds the workspace that was in use, as df counts it.",
   diskUsedChangeBytes: "How much the used disk space grew during the step. Negative when files were deleted.",
   ranWithSteps:
     "Numbers of the steps that ran at the same time as this one, as background steps or in a parallel group. The figures of such a step are for the whole runner, so they include those steps' use.",
@@ -81,6 +83,7 @@ export function toJson(data) {
       memoryBytes: data.memTotal,
       diskBytes: data.diskSize ?? null,
       diskFreeMinBytes: data.diskFreeMin ?? null,
+      diskUsedMaxPercent: r1(diskUseMax(data)),
       waitScope: data.pressure ?? "system",
     },
     overhead: data.overhead ?? null,
@@ -98,6 +101,7 @@ export function toJson(data) {
       waitDiskPercent: p.waitIo ?? null,
       waitMemoryPercent: p.waitMemory ?? null,
       diskUsedBytes: p.diskUsed ?? null,
+      diskUsedPercent: p.diskUse ?? null,
     })),
     definitions: DEFINITIONS,
   };
