@@ -48,8 +48,8 @@ The thresholds in `src/limit.js` come from these runs. Change them only together
 - To release `vX.Y.Z`:
   1. Open a pull request that runs `npm version X.Y.Z --no-git-tag-version` and changes `@v…` in both READMEs.
   2. After it is merged, run the demo on `main`.
-  3. Run `gh release create vX.Y.Z --draft --target <merge commit>` with the release notes.
-  4. Ask the owner to open the draft in the browser, tick "Publish this Action to the GitHub Marketplace", and publish it. `gh` and the REST API cannot list a release on the Marketplace. Publishing the draft creates the tag.
+  3. Run `gh release create vX.Y.Z --target <merge commit>` with the release notes. This creates the tag at once, so the `@vX.Y.Z` in the READMEs works.
+  4. Open https://github.com/marketplace/actions/senritsu-runner-timeline. If it does not show `vX.Y.Z`, ask the owner to edit the release in the browser, tick "Publish this Action to the GitHub Marketplace", and click "Update release". `gh` and the REST API cannot do this step.
 - Never move or reuse a tag.
 - The `name` in `action.yml` is the action's name on the Marketplace. The Marketplace refuses a name that matches a GitHub user, and a user named `senritsu` exists. So the name is "Senritsu Runner Timeline", while the repository and `uses:` stay `senritsu`.
 
