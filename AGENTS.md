@@ -59,8 +59,8 @@ The thresholds in `src/limit.js` come from these runs. Change them only together
   1. Open a pull request that runs `npm version X.Y.Z --no-git-tag-version` and changes `@v…` in both READMEs.
   2. After it is merged, run the demo on `main`.
   3. Run `gh release create vX.Y.Z --target <merge commit>` with the release notes. This creates the tag at once, so the `@vX.Y.Z` in the READMEs works.
-  4. Ask the owner to list the release on the Marketplace: open the release's edit page in the browser and click "Update release" with "Publish this Action to the GitHub Marketplace" ticked. The box is usually ticked already. A release made with `gh` is not listed until then, and `gh` and the REST API cannot do this step.
-  5. Check that the Marketplace lists it. `curl -s -o /dev/null -w '%{http_code}' 'https://github.com/marketplace/actions/senritsu-runner-timeline?version=vX.Y.Z'` prints 200 for a listed release and 302 for one that is not. It can take a few minutes after the click. The page's header proves nothing, because it shows the repository's latest release either way.
+  4. Check that the Marketplace page shows the release: `curl -s https://github.com/marketplace/actions/senritsu-runner-timeline | grep -o 'senritsu@v[0-9.]*' | sort -u` prints `senritsu@vX.Y.Z`. The page shows the repository's latest release, with its README and its `uses:` line, without anyone listing it.
+- A release made with `gh` is missing only from the list of versions on the Marketplace page, and `?version=vX.Y.Z` leads to the page of the latest release instead. Nothing has to be done about this. If the owner wants the list complete, only they can add the release, in the browser: open the release's edit page and click "Update release" with "Publish this Action to the GitHub Marketplace" ticked. `gh` and the REST API cannot do it.
 - Never move or reuse a tag.
 - The `name` in `action.yml` is the action's name on the Marketplace. The Marketplace refuses a name that matches a GitHub user, and a user named `senritsu` exists. So the name is "Senritsu Runner Timeline", while the repository and `uses:` stay `senritsu`.
 
