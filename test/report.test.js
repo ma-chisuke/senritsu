@@ -74,6 +74,18 @@ test("names the cause that covers at least half of a step", () => {
   assert.equal(limit({ cpu: 100 }, { waitIo: 90 }, {}), "mixed");
 });
 
+test("counts one free core as a full CPU on runners with four or more cores", () => {
+  // Jest and Vitest start one worker fewer than there are cores: about 3.2 busy cores of 4.
+  assert.equal(limit({ cpu: 78 }, { cpu: 81 }, { cpu: 74 }), "cpu");
+  assert.equal(limit({ cpu: 68 }, { cpu: 70 }, { cpu: 66 }), "someCores");
+  const on = (cores, cpu) => limitOf([cpu, cpu, cpu].map((c) => ({ ...quiet, cpu: c })), { cores, memTotal: 16e9 });
+  assert.equal(on(2, 50), "oneCore");
+  assert.equal(on(3, 66), "someCores");
+  assert.equal(on(6, 81), "cpu");
+  assert.equal(on(16, 80), "someCores");
+  assert.equal(on(16, 86), "cpu");
+});
+
 test("does not name a cause that it cannot know", () => {
   assert.equal(limit({ cpu: 100 }, { cpu: 100 }), null);
   assert.equal(limitOf([], runner), null);

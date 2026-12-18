@@ -33,11 +33,16 @@ Unit tests cannot check `/proc`, cgroups or wait times. Do this for any change t
      - `oneCore`: "One core for 10s".
      - `someCores`: "Two cores for 10s".
      - `cpu`: "All cores for 10s".
-     - `disk`: "Write 3 GB" and "Write 2 GB in a container".
+     - `disk`: "Write 3 GB" and "Write 4 GB in a container".
      - `network`: "Download about 1 GB".
    - `in-container`, a job in a container: `waitScope` is `/`, and "Idle while the kernel writes it out" is `idle`. The others are as in `known-load`.
    - `out-of-memory`: `memory` for "Leave 300 MB of memory free for 10s". Do not make it use more memory than the runner has: that froze the runner for good in one run.
    - `parallel-steps`: `cpu` for "All cores for 8s". In the report, the steps that ran together are on rows of their own, and the table marks them.
+   - The jobs that build and test real projects. Their other steps, such as "Install packages", mix causes and change from run to run.
+     - `node-project`: `cpu` for "Test". Vitest leaves one core free, so about 3.2 of 4 cores are busy.
+     - `rust-project`: `cpu` for "Build" and "Test".
+     - `docker-build`: `cpu` for "Build the image".
+     - `postgres-service`: `cpu` for "Read only for 20s". "Read and write for 20s" is `cpu` or `someCores`, depending on how fast the runner's disk is.
 
 The thresholds in `src/limit.js` come from these runs. Change them only together with demo results.
 

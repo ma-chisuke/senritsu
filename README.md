@@ -51,7 +51,7 @@ The **Limited by** column names what held a step back for at least half of its t
 
 | Value | Meaning |
 |---|---|
-| CPU | All cores were busy. |
+| CPU | All cores were busy, or all but one. Test runners such as Jest and Vitest leave one core free. |
 | One core | About one core was busy, so more cores would probably not help. |
 | Some cores | More than one core was busy, but not all of them, so more cores would probably not help. |
 | Disk | Tasks were waiting for the disk. |
@@ -83,6 +83,7 @@ The report is an artifact of your own repository. senritsu sends nothing to any 
 - Only Linux runners are supported. On other runners, senritsu prints a warning and records nothing.
 - GitHub reports step times in whole seconds, so the line between two steps can be off by up to about a second. Steps shorter than a second are usually not measured, and their use is counted in a neighboring step.
 - Wait times are read for the runner's top cgroup, such as `/system.slice`. It holds the containers that Docker starts, but not the kernel's own threads, which write files out to disk long after a step wrote them. In a job that runs in a container (`container:`), they are read for that container. Where no such cgroup can be read, the wait times are for the whole machine, and such late writes can make an idle step look limited by the disk.
+- A runner with one core free counts as "CPU" only when it has 4 or more cores. On a 2-core runner, a tool that leaves one core free keeps about one core busy. That cannot be told from a step that can only use one core, so such a step can be judged "One core".
 - Memory is that of the whole runner. A memory limit on a container that a step starts, such as `docker run --memory`, is not seen, and a step that runs out of memory inside such a container can look like "Runner idle".
 - The disk space is that of the disk that holds the workspace. Most of what is in use is what the runner image came with, such as tools and SDKs: 40 to 60 GB on GitHub's runners. That is why the report shows the share in use, not the amount.
 - Steps that run at the same time, as background steps or in a parallel group, get rows of their own on the timeline. Their resource use cannot be told apart, so the figures of such a step are for the whole runner. The table marks them, and the JSON lists them in `ranWithSteps`.

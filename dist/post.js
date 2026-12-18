@@ -96837,13 +96837,15 @@ var client = new DefaultArtifactClient();
 // src/limit.js
 var MIN_MS = 2500;
 var CPU_FULL = 85;
+var CPU_FREE_CORES = 1.15;
+var CPU_FREE_FROM = 4;
 var MEMORY_WAIT = 20;
 var MEMORY_LEFT = 5;
 var DISK_WAIT = 40;
 var NETWORK_BUSY = 1e7;
 var LIMITS = {
   memory: { label: "Memory", help: "memory was almost used up, or tasks were waiting for it to be freed" },
-  cpu: { label: "CPU", help: "all cores were busy" },
+  cpu: { label: "CPU", help: "all cores were busy, or all but one" },
   disk: { label: "Disk", help: "tasks were waiting for the disk" },
   network: { label: "Network?", help: "the network was busy and nothing else was; this is a guess, because waiting for the network cannot be measured" },
   oneCore: { label: "One core", help: "about one core was busy, so more cores would probably not help" },
@@ -96854,7 +96856,7 @@ var LIMITS = {
 function causeOf(p, { cores, memTotal }) {
   const busyCores = p.cpu / 100 * cores;
   if (p.waitMemory >= MEMORY_WAIT || p.mem > memTotal * (1 - MEMORY_LEFT / 100)) return "memory";
-  if (p.cpu >= CPU_FULL) return "cpu";
+  if (p.cpu >= CPU_FULL || cores >= CPU_FREE_FROM && busyCores >= cores - CPU_FREE_CORES) return "cpu";
   if (p.waitIo >= DISK_WAIT) return "disk";
   if (p.rx + p.tx >= NETWORK_BUSY) return "network";
   if (busyCores >= 0.8 && busyCores <= 1.3) return "oneCore";
