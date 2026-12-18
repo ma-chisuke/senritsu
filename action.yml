@@ -1,4 +1,4 @@
-name: senritsu
+name: Senritsu Runner Timeline
 description: See which step uses the runner's CPU, memory, network and disk, on one timeline.
 branding:
   icon: activity
