@@ -13,7 +13,8 @@ senritsu is a GitHub Action. While a job runs, a background process reads `/proc
 - **Never take resources from the user's job.** While the steps run, only `src/sampler.js` runs. Keep it to reading files and appending one line per sample. Put new work in the post step (`src/post.js`), which runs after the last step.
 - After any change to `src/sampler.js` or `src/main.js`, compare the sampler's cost with a demo run of `main`. The cost is in the post step's log line "Recording used … ms of CPU time and … MB of memory at most", and in `overhead` in the JSON. Today it is about 1 ms of CPU time per sample and about 51 MB, at nice 19.
 - **Never fail the user's job.** Every error in `src/main.js` and `src/post.js` ends as `core.warning`.
-- **Keep the numbers machine-readable.** When the report or the summary gains a figure, add it to `src/export.js` too, with its unit in the field name. Change `FORMAT` when a field is removed or changes meaning.
+- **Keep the numbers machine-readable.** When the report or the summary gains a figure, add it to `src/export.js` too, with its unit in the field name.
+- **Keep the promises of version 1.** The READMEs promise that, within version 1, the inputs keep their names and meanings and the JSON keeps the format `senritsu/2`. So add fields and inputs, but do not remove or rename one or change what it means. Such a change needs a new `FORMAT` and version 2, and the owner decides on it. Tuning how steps are judged and changing the report's look are allowed, in a release that raises the middle number.
 - Send data only to GitHub's own API and artifacts, never to another service.
 
 ## Security
@@ -62,7 +63,8 @@ The thresholds in `src/limit.js` come from these runs. Change them only together
   3. Run `gh release create vX.Y.Z --target <merge commit>` with the release notes. This creates the tag at once, so the `@vX.Y.Z` in the READMEs works.
   4. Check that the Marketplace page shows the release: `curl -s https://github.com/marketplace/actions/senritsu-runner-timeline | grep -o 'senritsu@v[0-9.]*' | sort -u` prints `senritsu@vX.Y.Z`. The page shows the repository's latest release, with its README and its `uses:` line, without anyone listing it.
 - A release made with `gh` is missing only from the list of versions on the Marketplace page, and `?version=vX.Y.Z` leads to the page of the latest release instead. Nothing has to be done about this. If the owner wants the list complete, only they can add the release, in the browser: open the release's edit page and click "Update release" with "Publish this Action to the GitHub Marketplace" ticked. `gh` and the REST API cannot do it.
-- Never move or reuse a tag.
+- Never move or reuse a tag. There is no `v1` tag that follows the latest release: users write the full version.
+- GitHub enforces two rulesets. `main` takes changes only from pull requests whose `test` check passed, and cannot be deleted or force-pushed. Tags like `v1.0.0` cannot be moved or deleted.
 - The `name` in `action.yml` is the action's name on the Marketplace. The Marketplace refuses a name that matches a GitHub user, and a user named `senritsu` exists. So the name is "Senritsu Runner Timeline", while the repository and `uses:` stay `senritsu`.
 
 `tmp/` is local scratch space that git ignores. Do not depend on its contents.

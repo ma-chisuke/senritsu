@@ -12,9 +12,6 @@ Every step and every resource share one time axis, so you can see at a glance wh
 
 **[Open a sample report](https://ma-chisuke.github.io/senritsu/)** to try it: point at the charts, select a step, or drag to zoom in. It is from a job that installs, builds and tests a Node project. Its numbers are also there as [JSON](https://ma-chisuke.github.io/senritsu/sample.json).
 
-> [!NOTE]
-> senritsu is at an early stage. The report and the inputs can still change between versions.
-
 ## Usage
 
 Add one step at the start of the job:
@@ -24,7 +21,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: ma-chisuke/senritsu@v0.7.0
+      - uses: ma-chisuke/senritsu@v1.0.0
       # your usual steps
 ```
 
@@ -38,7 +35,13 @@ In a private repository, the job also needs permission to read its own step time
 
 Without it, the report still has the charts, but they are not divided into steps.
 
-senritsu has not reached version 1 yet. Until then, a release that raises the middle number, such as 0.5 to 0.6, can change the JSON format or how steps are judged. The release notes say what changed.
+What stays the same within version 1:
+
+- The inputs keep their names and meanings.
+- The JSON keeps its format, `senritsu/2`. Fields can be added, but none is removed or changes its meaning.
+- A tag is never moved, so `@v1.0.0` always runs the same code. There is no `@v1` tag: write the full version.
+
+How steps are judged can still be tuned, for example a threshold, and the look of the report can change. The release notes say what changed.
 
 ## What you get
 
