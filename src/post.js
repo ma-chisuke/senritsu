@@ -5,15 +5,11 @@ import * as core from "@actions/core";
 import { toJson } from "./export.js";
 import { bytes } from "./format.js";
 import { renderReport } from "./report.js";
-import { readLog, toPoints } from "./stats.js";
+import { lowest, readLog, toPoints } from "./stats.js";
 import { loadJob, toSteps } from "./steps.js";
 import { lowDisk, renderSummary } from "./summary.js";
 
 const env = process.env;
-const lowest = (values) => {
-  const known = values.filter((v) => v !== null && v !== undefined);
-  return known.length > 0 ? Math.min(...known) : null;
-};
 
 async function stopSampler(pid) {
   try {

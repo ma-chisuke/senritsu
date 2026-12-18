@@ -15,6 +15,7 @@ export const LIMITS = {
   disk: { label: "Disk", help: "tasks were waiting for the disk" },
   network: { label: "Network?", help: "the network was busy and nothing else was; this is a guess, because waiting for the network cannot be measured" },
   oneCore: { label: "One core", help: "about one core was busy, so more cores would probably not help" },
+  someCores: { label: "Some cores", help: "more than one core was busy but not all of them, so more cores would probably not help" },
   idle: { label: "Runner idle", help: "the step slept or waited for something outside the runner" },
   mixed: { label: "Mixed", help: "no single cause covered half of the time" },
 };
@@ -26,6 +27,7 @@ function causeOf(p, cores) {
   if (p.waitIo >= DISK_WAIT) return "disk";
   if (p.rx + p.tx >= NETWORK_BUSY) return "network";
   if (busyCores >= 0.8 && busyCores <= 1.3) return "oneCore";
+  if (busyCores > 1.3) return "someCores";
   // Without wait times from the kernel, a quiet CPU could also mean a busy disk.
   if (busyCores < 0.5 && p.waitIo !== null) return "idle";
   return "mixed";

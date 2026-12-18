@@ -77,3 +77,10 @@ export function summarize(points) {
     write: total("write"),
   };
 }
+
+/** The smallest known value. A loop, because spreading a long job's samples into Math.min overflows the stack. */
+export function lowest(values) {
+  let low = null;
+  for (const v of values) if (v !== null && v !== undefined && (low === null || v < low)) low = v;
+  return low;
+}

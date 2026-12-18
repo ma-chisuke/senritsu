@@ -105,6 +105,13 @@ function thin(points, keys, limit) {
   return out;
 }
 
+// A loop, because spreading a long job's samples into Math.max overflows the stack.
+function peak(points, keys) {
+  let top = 0;
+  for (const p of points) for (const k of keys) top = Math.max(top, p[k]);
+  return top;
+}
+
 const textWidth = (s) =>
   [...s].reduce((w, c) => w + (c.codePointAt(0) > 0x2e80 ? 12 : 6.6), 0);
 
@@ -167,8 +174,7 @@ export function renderChart(data, { width, from = data.start, to = data.end }) {
   panels(data).forEach((panel, i) => {
     const y0 = top + i * (PANEL_GAP + PANEL_HEIGHT) + PANEL_GAP;
     const keys = panel.series.map((s) => s.key);
-    const max =
-      panel.max ?? niceMax(Math.max(0, ...data.points.flatMap((p) => keys.map((k) => p[k]))));
+    const max = panel.max ?? niceMax(peak(data.points, keys));
     const y = (v) => y0 + PANEL_HEIGHT - (Math.min(v, max) / max) * PANEL_HEIGHT;
 
     out.push(`<text class="title" x="${LEFT}" y="${y0 - 12}">${panel.title}</text>`);

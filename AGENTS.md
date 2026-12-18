@@ -30,6 +30,7 @@ Unit tests cannot check `/proc`, cgroups or wait times. Do this for any change t
 3. In the `known-load` job, check `limitedBy` in the JSON:
    - `idle`: "Idle for 8s" and "Hold 4 GB for 8s". Holding memory is not waiting for memory.
    - `oneCore`: "One core for 10s".
+   - `someCores`: "Two cores for 10s".
    - `cpu`: "All cores for 10s".
    - `disk`: "Write 3 GB" and "Write 2 GB in a container".
    - `network`: "Download about 1 GB".

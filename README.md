@@ -51,6 +51,7 @@ The **Limited by** column names what held a step back for at least half of its t
 |---|---|
 | CPU | All cores were busy. |
 | One core | About one core was busy, so more cores would probably not help. |
+| Some cores | More than one core was busy, but not all of them, so more cores would probably not help. |
 | Disk | Tasks were waiting for the disk. |
 | Memory | Tasks were waiting for memory to be freed. |
 | Network? | The network was busy and nothing else was. This is a guess, because Linux does not measure waiting for the network. |

@@ -4,7 +4,8 @@ import { renderChart } from "../src/chart.js";
 import { toJson } from "../src/export.js";
 import { limitOf } from "../src/limit.js";
 import { parseSample } from "../src/proc.js";
-import { pointsIn, readLog, summarize, toPoints } from "../src/stats.js";
+import { renderReport } from "../src/report.js";
+import { lowest, pointsIn, readLog, summarize, toPoints } from "../src/stats.js";
 import { toSteps } from "../src/steps.js";
 import { lowDisk, renderSummary, sparkline } from "../src/summary.js";
 
@@ -62,6 +63,7 @@ const limit = (...points) => limitOf(points.map((p) => ({ ...quiet, ...p })), 4)
 test("names the cause that covers at least half of a step", () => {
   assert.equal(limit({}, {}, {}), "idle");
   assert.equal(limit({ cpu: 25 }, { cpu: 26 }, { cpu: 31 }), "oneCore");
+  assert.equal(limit({ cpu: 50 }, { cpu: 60 }, { cpu: 40 }), "someCores");
   assert.equal(limit({ cpu: 70 }, { cpu: 100, waitIo: 60 }, { cpu: 99 }), "cpu");
   assert.equal(limit({ waitIo: 1 }, { waitIo: 91 }, { waitIo: 55 }), "disk");
   assert.equal(limit({ rx: 60e6 }, { rx: 90e6 }, {}), "network");
@@ -99,7 +101,7 @@ test("writes the numbers with their units, and null for what was not measured", 
   const job = { job: "j", workflow: "w", repository: "o/r", runUrl: "u", start: 0, end: 4000, cores: 4, memTotal: 16e9, note: "", diskSize: null, diskFreeMin: null };
   const points = [1000, 2000, 3000, 4000].map((t) => ({ ...quiet, t, cpu: 100, mem: 8e9, read: 0, write: 2e6, waitIo: null, diskUsed: null }));
   const out = toJson({ ...job, points, steps: [{ name: "build", start: 0, end: 4000, failed: false }, { name: "tiny", start: 4000, end: 4000, failed: false }] });
-  assert.equal(out.format, "senritsu/1");
+  assert.equal(out.format, "senritsu/2");
   assert.deepEqual(
     [out.steps[0].limitedBy, out.steps[0].seconds, out.steps[0].cpuMeanPercent, out.steps[0].diskWrittenBytes, out.steps[0].waitDiskMeanPercent],
     ["cpu", 4, 100, 8e6, null],
@@ -127,4 +129,17 @@ test("step names cannot break out of the chart or the summary", () => {
 test("sparkline keeps its width", () => {
   assert.equal(sparkline([0, 50, 100]), "▁▅█");
   assert.equal(sparkline(Array(500).fill(100)).length, 16);
+});
+
+test("handles a job of many hours", () => {
+  // 120,000 samples: 33 hours at one sample a second, or under 7 hours at the shortest interval.
+  const n = 120_000;
+  const points = Array.from({ length: n }, (_, i) => ({ ...quiet, t: (i + 1) * 1000, mem: 1, read: 1, write: 1, diskUsed: 1 }));
+  const job = { ...data, job: "long", end: n * 1000, diskSize: 2, diskFreeMin: 1, points, steps: [{ name: "long", start: 0, end: n * 1000, failed: false }] };
+  globalThis.CLIENT_JS = ""; // The build puts the browser code here.
+  assert.doesNotThrow(() => renderReport(job));
+  assert.doesNotThrow(() => toJson(job));
+  assert.doesNotThrow(() => renderSummary(job, ""));
+  assert.equal(lowest([...points.map(() => 5), null, 3]), 3);
+  assert.equal(lowest([null, undefined]), null);
 });

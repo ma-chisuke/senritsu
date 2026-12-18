@@ -21,6 +21,10 @@ jobs:
         run: sleep 8
       - name: One core for 10s
         run: timeout 10 sh -c 'while :; do :; done' || true
+      - name: Two cores for 10s
+        run: |
+          for _ in 1 2; do timeout 10 sh -c 'while :; do :; done' & done
+          wait
       - name: All cores for 10s
         run: |
           for _ in $(seq "$(nproc)"); do timeout 10 sh -c 'while :; do :; done' & done

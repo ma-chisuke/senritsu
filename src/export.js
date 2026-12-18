@@ -3,7 +3,7 @@
 import { LIMITS, limitOf } from "./limit.js";
 import { pointsIn, summarize } from "./stats.js";
 
-export const FORMAT = "senritsu/1";
+export const FORMAT = "senritsu/2";
 
 const DEFINITIONS = {
   cpuPercent: "Share of all cores that were busy. 100 means every core.",
