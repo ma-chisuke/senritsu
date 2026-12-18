@@ -96834,6 +96834,202 @@ If the error persists, please check whether Actions and API requests are operati
 // node_modules/@actions/artifact/lib/artifact.js
 var client = new DefaultArtifactClient();
 
+// src/limit.js
+var MIN_MS = 2500;
+var CPU_FULL = 85;
+var MEMORY_WAIT = 20;
+var DISK_WAIT = 40;
+var NETWORK_BUSY = 1e7;
+var LIMITS = {
+  memory: { label: "Memory", help: "tasks were waiting for memory to be freed" },
+  cpu: { label: "CPU", help: "all cores were busy" },
+  disk: { label: "Disk", help: "tasks were waiting for the disk" },
+  network: { label: "Network?", help: "the network was busy and nothing else was; this is a guess, because waiting for the network cannot be measured" },
+  oneCore: { label: "One core", help: "about one core was busy, so more cores would probably not help" },
+  idle: { label: "Runner idle", help: "the step slept or waited for something outside the runner" },
+  mixed: { label: "Mixed", help: "no single cause covered half of the time" }
+};
+function causeOf(p, cores) {
+  const busyCores = p.cpu / 100 * cores;
+  if (p.waitMemory >= MEMORY_WAIT) return "memory";
+  if (p.cpu >= CPU_FULL) return "cpu";
+  if (p.waitIo >= DISK_WAIT) return "disk";
+  if (p.rx + p.tx >= NETWORK_BUSY) return "network";
+  if (busyCores >= 0.8 && busyCores <= 1.3) return "oneCore";
+  if (busyCores < 0.5 && p.waitIo !== null) return "idle";
+  return "mixed";
+}
+function limitOf(points, cores) {
+  const time = points.reduce((sum, p) => sum + p.dt, 0);
+  if (time < MIN_MS) return null;
+  const covered = {};
+  for (const p of points) {
+    const cause2 = causeOf(p, cores);
+    covered[cause2] = (covered[cause2] ?? 0) + p.dt;
+  }
+  const [cause, ms] = Object.entries(covered).sort((a, b) => b[1] - a[1])[0];
+  return ms >= time / 2 ? cause : "mixed";
+}
+var limitLabel = (limit) => limit ? LIMITS[limit].label : "\u2013";
+
+// src/stats.js
+function readLog(text) {
+  const samples = [];
+  let self2 = null;
+  let meta = {};
+  for (const line of text.split("\n")) {
+    if (!line) continue;
+    let row;
+    try {
+      row = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (row.self) self2 = row.self;
+    else if (row.meta) meta = row.meta;
+    else samples.push(row);
+  }
+  return { samples, self: self2, meta };
+}
+var round = (v, digits = 1) => Number(v.toFixed(digits));
+function toPoints(samples) {
+  const points = [];
+  for (let i = 1; i < samples.length; i++) {
+    const a = samples[i - 1];
+    const b = samples[i];
+    const dt = b.t - a.t;
+    if (dt <= 0) continue;
+    const perSecond = (key) => Math.max(0, Math.round((b[key] - a[key]) * 1e3 / dt));
+    const ticks = b.cpuTotal - a.cpuTotal;
+    const waiting = (key) => a.psi[key] === null || b.psi[key] === null ? null : round(Math.min(100, (b.psi[key] - a.psi[key]) / dt / 10));
+    points.push({
+      t: b.t,
+      dt,
+      cpu: ticks > 0 ? round(100 * (b.cpuBusy - a.cpuBusy) / ticks) : 0,
+      mem: b.memUsed,
+      rx: perSecond("rx"),
+      tx: perSecond("tx"),
+      read: perSecond("read"),
+      write: perSecond("write"),
+      waitCpu: waiting("cpu"),
+      waitMemory: waiting("memory"),
+      waitIo: waiting("io"),
+      diskUsed: b.diskFree === null ? null : b.diskSize - b.diskFree
+    });
+  }
+  return points;
+}
+function pointsIn(points, start, end) {
+  return points.filter((p) => {
+    const middle = p.t - p.dt / 2;
+    return middle >= start && middle < end;
+  });
+}
+function summarize(points) {
+  if (points.length === 0) return null;
+  const time = points.reduce((sum, p) => sum + p.dt, 0);
+  const mean = (key) => points.reduce((sum, p) => sum + p[key] * p.dt, 0) / time;
+  const max = (key) => points.reduce((m, p) => Math.max(m, p[key]), 0);
+  const total = (key) => points.reduce((sum, p) => sum + p[key] * p.dt / 1e3, 0);
+  return {
+    cpuMean: mean("cpu"),
+    cpuMax: max("cpu"),
+    memMax: max("mem"),
+    rx: total("rx"),
+    tx: total("tx"),
+    read: total("read"),
+    write: total("write")
+  };
+}
+
+// src/export.js
+var FORMAT = "senritsu/1";
+var DEFINITIONS = {
+  cpuPercent: "Share of all cores that were busy. 100 means every core.",
+  waitCpuPercent: "Share of the time in which at least one task was ready to run but had no core.",
+  waitDiskPercent: "Share of the time in which at least one task was waiting for the disk.",
+  waitMemoryPercent: "Share of the time in which at least one task was waiting for memory to be freed.",
+  waitScope: "Where wait times were read: a cgroup such as /system.slice (the runner and Docker's containers, without the kernel's own threads), or system for the whole machine.",
+  memoryUsedBytes: "MemTotal minus MemAvailable.",
+  diskUsedBytes: "Used space on the disk that holds the workspace.",
+  diskUsedChangeBytes: "How much the used disk space grew during the step. Negative when files were deleted.",
+  overhead: "What senritsu's own sampler used while the steps ran. samplerNice is its scheduling priority: 19 is the lowest.",
+  samples: "One row per sampling interval. startSeconds counts from the start of the job.",
+  limitedBy: Object.fromEntries(Object.entries(LIMITS).map(([key, l]) => [key, l.help]))
+};
+var r1 = (v) => v === null || v === void 0 || Number.isNaN(v) ? null : Math.round(v * 10) / 10;
+var whole = (v) => v === null || v === void 0 || Number.isNaN(v) ? null : Math.round(v);
+var iso = (ms) => new Date(ms).toISOString();
+function meanOf(points, key) {
+  const known = points.filter((p) => p[key] !== null && p[key] !== void 0);
+  const time = known.reduce((sum, p) => sum + p.dt, 0);
+  return time > 0 ? known.reduce((sum, p) => sum + p[key] * p.dt, 0) / time : null;
+}
+function stepRow(s, i, data) {
+  const points = pointsIn(data.points, s.start, s.end);
+  const v = summarize(points);
+  const before = data.points[data.points.indexOf(points[0]) - 1] ?? points[0];
+  const usedFrom = before?.diskUsed;
+  const usedTo = points.at(-1)?.diskUsed;
+  return {
+    number: i + 1,
+    name: s.name,
+    startedAt: iso(s.start),
+    startSeconds: r1((s.start - data.start) / 1e3),
+    seconds: r1((s.end - s.start) / 1e3),
+    failed: s.failed,
+    samples: points.length,
+    limitedBy: limitOf(points, data.cores),
+    cpuMeanPercent: r1(v?.cpuMean),
+    cpuMaxPercent: r1(v?.cpuMax),
+    memoryMaxBytes: whole(v?.memMax),
+    downloadedBytes: whole(v?.rx),
+    uploadedBytes: whole(v?.tx),
+    diskReadBytes: whole(v?.read),
+    diskWrittenBytes: whole(v?.write),
+    waitCpuMeanPercent: r1(meanOf(points, "waitCpu")),
+    waitDiskMeanPercent: r1(meanOf(points, "waitIo")),
+    waitMemoryMeanPercent: r1(meanOf(points, "waitMemory")),
+    diskUsedChangeBytes: Number.isFinite(usedFrom) && Number.isFinite(usedTo) ? usedTo - usedFrom : null
+  };
+}
+function toJson(data) {
+  return {
+    format: FORMAT,
+    job: data.job,
+    workflow: data.workflow,
+    repository: data.repository,
+    runUrl: data.runUrl,
+    startedAt: iso(data.start),
+    seconds: r1((data.end - data.start) / 1e3),
+    note: data.note || null,
+    runner: {
+      cores: data.cores,
+      memoryBytes: data.memTotal,
+      diskBytes: data.diskSize ?? null,
+      diskFreeMinBytes: data.diskFreeMin ?? null,
+      waitScope: data.pressure ?? "system"
+    },
+    overhead: data.overhead ?? null,
+    steps: data.steps.map((s, i) => stepRow(s, i, data)),
+    samples: data.points.map((p) => ({
+      startSeconds: r1((p.t - p.dt - data.start) / 1e3),
+      seconds: r1(p.dt / 1e3),
+      cpuPercent: p.cpu,
+      memoryUsedBytes: p.mem,
+      downloadBytesPerSecond: p.rx,
+      uploadBytesPerSecond: p.tx,
+      diskReadBytesPerSecond: p.read,
+      diskWriteBytesPerSecond: p.write,
+      waitCpuPercent: p.waitCpu ?? null,
+      waitDiskPercent: p.waitIo ?? null,
+      waitMemoryPercent: p.waitMemory ?? null,
+      diskUsedBytes: p.diskUsed ?? null
+    })),
+    definitions: DEFINITIONS
+  };
+}
+
 // src/format.js
 function duration2(ms) {
   const s = Math.round(ms / 1e3);
@@ -96949,8 +97145,8 @@ var textWidth = (s) => [...s].reduce((w, c) => w + (c.codePointAt(0) > 11904 ? 1
 function fitLabel(step, index, room) {
   const mark = step.failed ? "\u2715 " : "";
   const short = step.name.replace(/^((?:Post )?)Run [\w.-]+\//, "$1");
-  const whole = [step.name, short].find((t) => textWidth(mark + t) <= room);
-  if (whole) return mark + whole;
+  const whole2 = [step.name, short].find((t) => textWidth(mark + t) <= room);
+  if (whole2) return mark + whole2;
   const letters = [...short];
   while (letters.length > 5) {
     letters.pop();
@@ -97038,114 +97234,6 @@ function renderChart(data, { width, from = data.start, to = data.end }) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="CPU, memory, network, disk and wait times over time, divided by step. The table below sums up each step.">${out.join("")}<line class="cross" y1="${top}" y2="${bottom}" hidden=""/></svg>`;
 }
 
-// src/limit.js
-var MIN_MS = 2500;
-var CPU_FULL = 85;
-var MEMORY_WAIT = 20;
-var DISK_WAIT = 40;
-var NETWORK_BUSY = 1e7;
-var LIMITS = {
-  memory: { label: "Memory", help: "tasks were waiting for memory to be freed" },
-  cpu: { label: "CPU", help: "all cores were busy" },
-  disk: { label: "Disk", help: "tasks were waiting for the disk" },
-  network: { label: "Network?", help: "the network was busy and nothing else was; this is a guess, because waiting for the network cannot be measured" },
-  oneCore: { label: "One core", help: "about one core was busy, so more cores would probably not help" },
-  idle: { label: "Runner idle", help: "the step slept or waited for something outside the runner" },
-  mixed: { label: "Mixed", help: "no single cause covered half of the time" }
-};
-function causeOf(p, cores) {
-  const busyCores = p.cpu / 100 * cores;
-  if (p.waitMemory >= MEMORY_WAIT) return "memory";
-  if (p.cpu >= CPU_FULL) return "cpu";
-  if (p.waitIo >= DISK_WAIT) return "disk";
-  if (p.rx + p.tx >= NETWORK_BUSY) return "network";
-  if (busyCores >= 0.8 && busyCores <= 1.3) return "oneCore";
-  if (busyCores < 0.5 && p.waitIo !== null) return "idle";
-  return "mixed";
-}
-function limitOf(points, cores) {
-  const time = points.reduce((sum, p) => sum + p.dt, 0);
-  if (time < MIN_MS) return null;
-  const covered = {};
-  for (const p of points) {
-    const cause2 = causeOf(p, cores);
-    covered[cause2] = (covered[cause2] ?? 0) + p.dt;
-  }
-  const [cause, ms] = Object.entries(covered).sort((a, b) => b[1] - a[1])[0];
-  return ms >= time / 2 ? cause : "mixed";
-}
-var limitLabel = (limit) => limit ? LIMITS[limit].label : "\u2013";
-
-// src/stats.js
-function readLog(text) {
-  const samples = [];
-  let self2 = null;
-  let meta = {};
-  for (const line of text.split("\n")) {
-    if (!line) continue;
-    let row;
-    try {
-      row = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    if (row.self) self2 = row.self;
-    else if (row.meta) meta = row.meta;
-    else samples.push(row);
-  }
-  return { samples, self: self2, meta };
-}
-var round = (v, digits = 1) => Number(v.toFixed(digits));
-function toPoints(samples) {
-  const points = [];
-  for (let i = 1; i < samples.length; i++) {
-    const a = samples[i - 1];
-    const b = samples[i];
-    const dt = b.t - a.t;
-    if (dt <= 0) continue;
-    const perSecond = (key) => Math.max(0, Math.round((b[key] - a[key]) * 1e3 / dt));
-    const ticks = b.cpuTotal - a.cpuTotal;
-    const waiting = (key) => a.psi[key] === null || b.psi[key] === null ? null : round(Math.min(100, (b.psi[key] - a.psi[key]) / dt / 10));
-    points.push({
-      t: b.t,
-      dt,
-      cpu: ticks > 0 ? round(100 * (b.cpuBusy - a.cpuBusy) / ticks) : 0,
-      mem: b.memUsed,
-      rx: perSecond("rx"),
-      tx: perSecond("tx"),
-      read: perSecond("read"),
-      write: perSecond("write"),
-      waitCpu: waiting("cpu"),
-      waitMemory: waiting("memory"),
-      waitIo: waiting("io"),
-      diskUsed: b.diskFree === null ? null : b.diskSize - b.diskFree
-    });
-  }
-  return points;
-}
-function pointsIn(points, start, end) {
-  return points.filter((p) => {
-    const middle = p.t - p.dt / 2;
-    return middle >= start && middle < end;
-  });
-}
-function summarize(points) {
-  if (points.length === 0) return null;
-  const time = points.reduce((sum, p) => sum + p.dt, 0);
-  const mean = (key) => points.reduce((sum, p) => sum + p[key] * p.dt, 0) / time;
-  const max = (key) => points.reduce((m, p) => Math.max(m, p[key]), 0);
-  const total = (key) => points.reduce((sum, p) => sum + p[key] * p.dt / 1e3, 0);
-  return {
-    cpuMean: mean("cpu"),
-    cpuMax: max("cpu"),
-    memMax: max("mem"),
-    rx: total("rx"),
-    tx: total("tx"),
-    read: total("read"),
-    write: total("write")
-  };
-}
-
 // src/summary.js
 var BLOCKS = "\u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588";
 var SPARK_WIDTH = 16;
@@ -97165,10 +97253,11 @@ function sparkline(values, width = SPARK_WIDTH) {
 var cell = (s) => escapeHtml(s.replace(/\s+/g, " ")).replace(/[|\\`*_[\]~$@#]/g, (c) => `&#${c.charCodeAt(0)};`);
 var lowDisk = ({ diskFreeMin, diskSize }) => diskFreeMin !== null && diskFreeMin !== void 0 && diskFreeMin < Math.max(1e9, diskSize * 0.05);
 var diskFact = ({ diskFreeMin, diskSize }) => diskFreeMin === null || diskFreeMin === void 0 ? null : `${bytes(diskSize)} disk, ${bytes(diskFreeMin)} free at the lowest`;
-function renderSummary(data, reportUrl) {
+function renderSummary(data, reportUrl, jsonUrl = "") {
   const { job, points, steps, cores, memTotal } = data;
   const lines = [`### ${cell(job)}`, ""];
   const facts = [duration2(data.end - data.start), `${cores} cores`, `${bytes(memTotal)} memory`, diskFact(data)].filter(Boolean);
+  if (jsonUrl) facts.unshift(`[Data (JSON)](${jsonUrl})`);
   if (reportUrl) facts.unshift(`**[Open the timeline](${reportUrl})**`);
   lines.push(facts.join(" \xB7 "), "");
   if (lowDisk(data)) lines.push("> [!WARNING]", "> The disk ran low on space.", "");
@@ -97264,7 +97353,8 @@ function table(data) {
   return `<table><thead><tr><th>#</th><th>Step</th><th>Time</th><th>Limited by</th><th>CPU avg</th><th>CPU max</th><th>Memory max</th><th>Downloaded</th><th>Uploaded</th><th>Disk read</th><th>Disk written</th></tr></thead><tbody>${rows.join("")}</tbody></table>${help.length > 0 ? `<ul class="help muted">${help.join("")}</ul>` : ""}`;
 }
 function renderReport(data) {
-  const json = JSON.stringify(data).replace(/</g, "\\u003c");
+  const { jsonUrl, overhead, ...chartData } = data;
+  const json = JSON.stringify(chartData).replace(/</g, "\\u003c");
   const title = `${data.job} \xB7 ${data.workflow}`;
   return `<!doctype html>
 <html lang="en">
@@ -97274,7 +97364,7 @@ function renderReport(data) {
 <style>${CSS}</style>
 <main>
 <h1>${escapeHtml(data.job)}</h1>
-<div class="muted"><a href="${escapeHtml(data.runUrl)}">${escapeHtml(data.repository)} \xB7 ${escapeHtml(data.workflow)}</a> \xB7 ${duration2(data.end - data.start)} \xB7 ${data.cores} cores \xB7 ${bytes(data.memTotal)} memory${diskFact(data) ? ` \xB7 ${diskFact(data)}` : ""}</div>
+<div class="muted"><a href="${escapeHtml(data.runUrl)}">${escapeHtml(data.repository)} \xB7 ${escapeHtml(data.workflow)}</a> \xB7 ${duration2(data.end - data.start)} \xB7 ${data.cores} cores \xB7 ${bytes(data.memTotal)} memory${diskFact(data) ? ` \xB7 ${diskFact(data)}` : ""}${data.jsonUrl ? ` \xB7 <a href="${escapeHtml(data.jsonUrl)}">Data (JSON)</a>` : ""}</div>
 ${lowDisk(data) ? `<p class="note">The disk ran low on space.</p>` : ""}
 ${data.note ? `<p class="note">${escapeHtml(data.note)}</p>` : ""}
 <div class="bar"><button type="button" id="reset" disabled>Show all</button><span id="range" class="muted"></span></div>
@@ -97346,10 +97436,10 @@ async function stopSampler(pid) {
   } catch {
   }
 }
-async function upload(html, job, dir) {
+async function upload(content, job, extension) {
   const safe = job.replace(/[^\p{L}\p{N}.-]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 80);
-  const file = join2(dir, `senritsu-${safe}-${env.GITHUB_RUN_ATTEMPT}.html`);
-  writeFileSync(file, html);
+  const file = join2(env.RUNNER_TEMP, `senritsu-${safe}-${env.GITHUB_RUN_ATTEMPT}.${extension}`);
+  writeFileSync(file, content);
   const retentionDays = Number(getInput("retention-days")) || void 0;
   const { id } = await new DefaultArtifactClient().uploadArtifact(
     "senritsu",
@@ -97392,22 +97482,35 @@ async function run() {
     diskSize: last.diskSize,
     diskFreeMin: lowest(samples.map((s) => s.diskFree)),
     pressure: meta.pressure ?? "system",
+    overhead: self2 ? {
+      samplerCpuSeconds: Math.round(self2.cpuMs) / 1e3,
+      samplerMaxMemoryBytes: self2.maxRssBytes ?? self2.rssBytes,
+      samplerNice: meta.nice ?? null,
+      samples: samples.length
+    } : null,
     points,
     steps,
     note
   };
+  let jsonUrl = "";
+  try {
+    jsonUrl = await upload(JSON.stringify(toJson(data)), data.job, "json");
+    info(`Data: ${jsonUrl}`);
+  } catch (error2) {
+    warning(`The data could not be uploaded: ${error2.message}`);
+  }
   let url2 = "";
   try {
-    url2 = await upload(renderReport(data), data.job, env.RUNNER_TEMP);
+    url2 = await upload(renderReport({ ...data, jsonUrl }), data.job, "html");
     info(`Timeline: ${url2}`);
   } catch (error2) {
     warning(`The timeline could not be uploaded: ${error2.message}`);
   }
   if (lowDisk(data)) warning(`The disk ran low on space: ${bytes(data.diskFreeMin)} was free at the lowest.`);
-  appendFileSync(env.GITHUB_STEP_SUMMARY, renderSummary(data, url2));
+  appendFileSync(env.GITHUB_STEP_SUMMARY, renderSummary(data, url2, jsonUrl));
   if (self2) {
     info(
-      `Recording used ${Math.round(self2.cpuMs)} ms of CPU time and ${Math.round(self2.rssBytes / 1e6)} MB of memory.`
+      `Recording used ${Math.round(self2.cpuMs)} ms of CPU time and ${Math.round((self2.maxRssBytes ?? self2.rssBytes) / 1e6)} MB of memory at most.`
     );
   }
 }

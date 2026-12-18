@@ -1,4 +1,5 @@
 import { appendFileSync, readFileSync, statfsSync } from "node:fs";
+import { getPriority, setPriority } from "node:os";
 import { parseSample } from "./proc.js";
 
 const [file, intervalMs, workspace] = [process.argv[2], Number(process.argv[3]), process.argv[4] || "/"];
@@ -43,11 +44,19 @@ function sample() {
 process.on("SIGTERM", () => {
   sample();
   const { user, system } = process.cpuUsage();
-  const self = { cpuMs: (user + system) / 1000, rssBytes: process.memoryUsage.rss() };
+  const self = { cpuMs: (user + system) / 1000, maxRssBytes: process.resourceUsage().maxRSS * 1024 };
   appendFileSync(file, JSON.stringify({ self }) + "\n");
   process.exit(0);
 });
 
-appendFileSync(file, JSON.stringify({ meta: { pressure: pressure ?? "system" } }) + "\n");
+// The job always comes first: when every core is busy, sampling waits for a free moment. The rates stay
+// right because each one is divided by the time that really passed.
+try {
+  setPriority(19);
+} catch {
+  // Not allowed here. Sampling still works.
+}
+
+appendFileSync(file, JSON.stringify({ meta: { pressure: pressure ?? "system", nice: getPriority() } }) + "\n");
 sample();
 setInterval(sample, intervalMs);

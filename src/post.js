@@ -2,6 +2,7 @@ import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DefaultArtifactClient } from "@actions/artifact";
 import * as core from "@actions/core";
+import { toJson } from "./export.js";
 import { bytes } from "./format.js";
 import { renderReport } from "./report.js";
 import { readLog, toPoints } from "./stats.js";
@@ -26,11 +27,11 @@ async function stopSampler(pid) {
   }
 }
 
-async function upload(html, job, dir) {
+async function upload(content, job, extension) {
   // The file name becomes the artifact name, so it has to be unique in the run.
   const safe = job.replace(/[^\p{L}\p{N}.-]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 80);
-  const file = join(dir, `senritsu-${safe}-${env.GITHUB_RUN_ATTEMPT}.html`);
-  writeFileSync(file, html);
+  const file = join(env.RUNNER_TEMP, `senritsu-${safe}-${env.GITHUB_RUN_ATTEMPT}.${extension}`);
+  writeFileSync(file, content);
   const retentionDays = Number(core.getInput("retention-days")) || undefined;
   const { id } = await new DefaultArtifactClient().uploadArtifact(
     "senritsu",
@@ -78,23 +79,39 @@ async function run() {
     diskSize: last.diskSize,
     diskFreeMin: lowest(samples.map((s) => s.diskFree)),
     pressure: meta.pressure ?? "system",
+    overhead: self
+      ? {
+          samplerCpuSeconds: Math.round(self.cpuMs) / 1000,
+          samplerMaxMemoryBytes: self.maxRssBytes ?? self.rssBytes,
+          samplerNice: meta.nice ?? null,
+          samples: samples.length,
+        }
+      : null,
     points,
     steps,
     note,
   };
 
+  // The numbers go first, so that the report can link to them.
+  let jsonUrl = "";
+  try {
+    jsonUrl = await upload(JSON.stringify(toJson(data)), data.job, "json");
+    core.info(`Data: ${jsonUrl}`);
+  } catch (error) {
+    core.warning(`The data could not be uploaded: ${error.message}`);
+  }
   let url = "";
   try {
-    url = await upload(renderReport(data), data.job, env.RUNNER_TEMP);
+    url = await upload(renderReport({ ...data, jsonUrl }), data.job, "html");
     core.info(`Timeline: ${url}`);
   } catch (error) {
     core.warning(`The timeline could not be uploaded: ${error.message}`);
   }
   if (lowDisk(data)) core.warning(`The disk ran low on space: ${bytes(data.diskFreeMin)} was free at the lowest.`);
-  appendFileSync(env.GITHUB_STEP_SUMMARY, renderSummary(data, url));
+  appendFileSync(env.GITHUB_STEP_SUMMARY, renderSummary(data, url, jsonUrl));
   if (self) {
     core.info(
-      `Recording used ${Math.round(self.cpuMs)} ms of CPU time and ${Math.round(self.rssBytes / 1e6)} MB of memory.`,
+      `Recording used ${Math.round(self.cpuMs)} ms of CPU time and ${Math.round((self.maxRssBytes ?? self.rssBytes) / 1e6)} MB of memory at most.`,
     );
   }
 }

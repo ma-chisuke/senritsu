@@ -31,10 +31,11 @@ export const diskFact = ({ diskFreeMin, diskSize }) =>
     ? null
     : `${bytes(diskSize)} disk, ${bytes(diskFreeMin)} free at the lowest`;
 
-export function renderSummary(data, reportUrl) {
+export function renderSummary(data, reportUrl, jsonUrl = "") {
   const { job, points, steps, cores, memTotal } = data;
   const lines = [`### ${cell(job)}`, ""];
   const facts = [duration(data.end - data.start), `${cores} cores`, `${bytes(memTotal)} memory`, diskFact(data)].filter(Boolean);
+  if (jsonUrl) facts.unshift(`[Data (JSON)](${jsonUrl})`);
   if (reportUrl) facts.unshift(`**[Open the timeline](${reportUrl})**`);
   lines.push(facts.join(" · "), "");
   if (lowDisk(data)) lines.push("> [!WARNING]", "> The disk ran low on space.", "");

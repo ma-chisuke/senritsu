@@ -80,7 +80,8 @@ function table(data) {
 }
 
 export function renderReport(data) {
-  const json = JSON.stringify(data).replace(/</g, "\\u003c");
+  const { jsonUrl, overhead, ...chartData } = data;
+  const json = JSON.stringify(chartData).replace(/</g, "\\u003c");
   const title = `${data.job} · ${data.workflow}`;
   return `<!doctype html>
 <html lang="en">
@@ -90,7 +91,7 @@ export function renderReport(data) {
 <style>${CSS}</style>
 <main>
 <h1>${escapeHtml(data.job)}</h1>
-<div class="muted"><a href="${escapeHtml(data.runUrl)}">${escapeHtml(data.repository)} · ${escapeHtml(data.workflow)}</a> · ${duration(data.end - data.start)} · ${data.cores} cores · ${bytes(data.memTotal)} memory${diskFact(data) ? ` · ${diskFact(data)}` : ""}</div>
+<div class="muted"><a href="${escapeHtml(data.runUrl)}">${escapeHtml(data.repository)} · ${escapeHtml(data.workflow)}</a> · ${duration(data.end - data.start)} · ${data.cores} cores · ${bytes(data.memTotal)} memory${diskFact(data) ? ` · ${diskFact(data)}` : ""}${data.jsonUrl ? ` · <a href="${escapeHtml(data.jsonUrl)}">Data (JSON)</a>` : ""}</div>
 ${lowDisk(data) ? `<p class="note">The disk ran low on space.</p>` : ""}
 ${data.note ? `<p class="note">${escapeHtml(data.note)}</p>` : ""}
 <div class="bar"><button type="button" id="reset" disabled>Show all</button><span id="range" class="muted"></span></div>

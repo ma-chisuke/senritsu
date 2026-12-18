@@ -2,6 +2,7 @@ import { createRequire as __cr } from "node:module"; const require = __cr(import
 
 // src/sampler.js
 import { appendFileSync, readFileSync, statfsSync } from "node:fs";
+import { getPriority, setPriority } from "node:os";
 
 // src/proc.js
 var WHOLE_DISK = /^(sd[a-z]+|vd[a-z]+|xvd[a-z]+|nvme\d+n\d+)$/;
@@ -105,10 +106,14 @@ function sample() {
 process.on("SIGTERM", () => {
   sample();
   const { user, system } = process.cpuUsage();
-  const self = { cpuMs: (user + system) / 1e3, rssBytes: process.memoryUsage.rss() };
+  const self = { cpuMs: (user + system) / 1e3, maxRssBytes: process.resourceUsage().maxRSS * 1024 };
   appendFileSync(file, JSON.stringify({ self }) + "\n");
   process.exit(0);
 });
-appendFileSync(file, JSON.stringify({ meta: { pressure: pressure ?? "system" } }) + "\n");
+try {
+  setPriority(19);
+} catch {
+}
+appendFileSync(file, JSON.stringify({ meta: { pressure: pressure ?? "system", nice: getPriority() } }) + "\n");
 sample();
 setInterval(sample, intervalMs);

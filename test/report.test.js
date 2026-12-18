@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderChart } from "../src/chart.js";
+import { toJson } from "../src/export.js";
 import { limitOf } from "../src/limit.js";
 import { parseSample } from "../src/proc.js";
 import { pointsIn, readLog, summarize, toPoints } from "../src/stats.js";
@@ -92,6 +93,21 @@ test("warns when the disk runs low, and draws its space only when it was measure
   assert.ok(renderChart({ ...job, points: [point] }, { width: 1000 }).includes("Free at the lowest: 5.0 GB"));
   assert.ok(!renderChart({ ...job, points: [{ ...point, diskUsed: null }] }, { width: 1000 }).includes("Disk space"));
   assert.ok(renderSummary({ ...job, job: "j", points: [point] }, "").includes("[!WARNING]"));
+});
+
+test("writes the numbers with their units, and null for what was not measured", () => {
+  const job = { job: "j", workflow: "w", repository: "o/r", runUrl: "u", start: 0, end: 4000, cores: 4, memTotal: 16e9, note: "", diskSize: null, diskFreeMin: null };
+  const points = [1000, 2000, 3000, 4000].map((t) => ({ ...quiet, t, cpu: 100, mem: 8e9, read: 0, write: 2e6, waitIo: null, diskUsed: null }));
+  const out = toJson({ ...job, points, steps: [{ name: "build", start: 0, end: 4000, failed: false }, { name: "tiny", start: 4000, end: 4000, failed: false }] });
+  assert.equal(out.format, "senritsu/1");
+  assert.deepEqual(
+    [out.steps[0].limitedBy, out.steps[0].seconds, out.steps[0].cpuMeanPercent, out.steps[0].diskWrittenBytes, out.steps[0].waitDiskMeanPercent],
+    ["cpu", 4, 100, 8e6, null],
+  );
+  assert.equal(out.steps[1].cpuMeanPercent, null);
+  assert.deepEqual([out.samples[0].startSeconds, out.samples[0].diskWriteBytesPerSecond, out.samples[0].waitDiskPercent], [0, 2e6, null]);
+  assert.ok(out.definitions.limitedBy.cpu);
+  assert.doesNotThrow(() => JSON.parse(JSON.stringify(out)));
 });
 
 const hostile = `</script><img src=x onerror=alert(1)> | \`x\``;
