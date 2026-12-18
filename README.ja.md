@@ -22,7 +22,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: ma-chisuke/senritsu@v0.2.0
+      - uses: ma-chisuke/senritsu@v0.3.0
       # 以降は普段のステップ
 ```
 
