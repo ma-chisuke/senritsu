@@ -38,10 +38,12 @@ jobs:
 
 ## 出力
 
-ジョブが終わると、次の2つが実行結果に加わる。
+ジョブが終わると、次の3つが実行結果に加わる。
 
 - **job summary の表**：ステップごとの時間と、CPU・メモリ・ネットワーク・ディスクの使用量と、何が足を引っ張ったか。表の上には、ディスクの空きが最も少なかったときの値を示し、ディスクの5%か1 GB を下回ると警告を出す。
 - **HTML のレポート**：job summary のリンクから、展開せずにブラウザで開ける。グラフにマウスを乗せると値が出る。ステップを選ぶか、グラフの上をドラッグすると、その範囲を拡大する。
+
+- **数値の JSON**：スクリプトや AI エージェント向け。ステップごとの合計と Limited by の値、すべてのサンプルを含む。単位はフィールド名に入っていて（`cpuPercent`、`diskWrittenBytes` など）、わかりにくいフィールドは `definitions` で説明している。
 
 表の **Limited by** は、ステップの時間の半分以上を占めた原因を示す。
 
@@ -55,6 +57,13 @@ jobs:
 | Runner idle | sleep していたか、遅いサーバーなど runner の外を待っていた |
 | Mixed | 半分以上を占める原因がなかった |
 | – | 短すぎて判定できない（およそ3秒未満） |
+
+レポートと JSON は実行の artifact で、GitHub CLI でも取得できる。
+
+```sh
+gh api repos/OWNER/REPO/actions/runs/RUN_ID/artifacts --jq '.artifacts[] | select(.name | endswith(".json")) | .id'
+gh api repos/OWNER/REPO/actions/artifacts/ARTIFACT_ID/zip > senritsu.json   # パスは zip だが圧縮されていない
+```
 
 レポートは、使っているリポジトリの artifact として保存される。senritsu がほかのサービスにデータを送ることはない。
 
@@ -76,6 +85,8 @@ jobs:
 - メモリ不足などで runner ごと落ちると、レポートは残らない。
 
 senritsu に問題が起きても、警告を出すだけでジョブは失敗しない。
+
+ステップの実行中に senritsu がするのは、`/proc` を1秒に1回、CPU の優先度を最低にして読むことだけである。demo のジョブでは、CPU 時間は1秒あたり約1ミリ秒、メモリは約 50 MB だった。それ以外の処理はすべて最後のステップのあとに行い、ジョブが数秒延びる。記録に使った量は JSON の `overhead` にある。
 
 ## 開発
 

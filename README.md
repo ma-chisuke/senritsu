@@ -38,10 +38,12 @@ Without it, the report still has the charts, but they are not divided into steps
 
 ## What you get
 
-When the job ends, senritsu adds two things to the run:
+When the job ends, senritsu adds three things to the run:
 
 - **A table in the job summary** with the time, CPU, memory, network and disk use of each step, and what limited it. Above it is the free disk space at its lowest, with a warning when it fell below 5% of the disk or 1 GB.
 - **An HTML report**, linked from the summary. It opens in the browser without unzipping. Point at the charts to read the values, and select a step or drag across the charts to zoom in.
+
+- **The numbers as JSON**, for scripts and AI agents. It holds the totals and the "Limited by" value of each step, and every sample. Units are in the field names, such as `cpuPercent` or `diskWrittenBytes`, and the file explains the less obvious fields in `definitions`.
 
 The **Limited by** column names what held a step back for at least half of its time:
 
@@ -55,6 +57,13 @@ The **Limited by** column names what held a step back for at least half of its t
 | Runner idle | The step slept or waited for something outside the runner, such as a slow server. |
 | Mixed | No single cause covered half of the time. |
 | – | The step was too short to tell (under about 3 seconds). |
+
+The report and the JSON are artifacts of the run. They can be fetched with the GitHub CLI, for example:
+
+```sh
+gh api repos/OWNER/REPO/actions/runs/RUN_ID/artifacts --jq '.artifacts[] | select(.name | endswith(".json")) | .id'
+gh api repos/OWNER/REPO/actions/artifacts/ARTIFACT_ID/zip > senritsu.json   # not zipped, despite the path
+```
 
 The report is an artifact of your own repository. senritsu sends nothing to any other service.
 
@@ -76,6 +85,8 @@ The report is an artifact of your own repository. senritsu sends nothing to any 
 - If the runner itself dies, for example when it runs out of memory, there is no report.
 
 A problem in senritsu never fails your job: it ends as a warning.
+
+While your steps run, senritsu only reads `/proc` once a second, at the lowest CPU priority. In the demo jobs this took about 1 ms of CPU time per second and about 50 MB of memory. Everything else happens after your last step and adds a few seconds to the job. The JSON gives what the recording used under `overhead`.
 
 ## Development
 

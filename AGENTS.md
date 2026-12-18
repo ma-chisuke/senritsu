@@ -1,0 +1,54 @@
+# AGENTS.md
+
+senritsu is a GitHub Action. While a job runs, a background process reads `/proc` once a second. After the job's last step, the post step turns those samples into a job summary, an HTML report and a JSON file. What users see and do is in README.md. This file is for agents working on the code.
+
+## Commands
+
+- `npm ci` installs the dependencies.
+- `npm test` runs the unit tests in `test/`. Run it before every commit.
+- `npm run build` bundles `src/` into `dist/`. Run it after any change in `src/`, and commit `dist/` in the same commit. CI fails when `dist/` does not match the source.
+
+## Rules that follow from what the action is for
+
+- **Never take resources from the user's job.** While the steps run, only `src/sampler.js` runs. Keep it to reading files and appending one line per sample. Put new work in the post step (`src/post.js`), which runs after the last step.
+- After any change to `src/sampler.js` or `src/main.js`, compare the sampler's cost with a demo run of `main`. The cost is in the post step's log line "Recording used … ms of CPU time and … MB of memory at most", and in `overhead` in the JSON. Today it is about 1 ms of CPU time per sample and about 51 MB, at nice 19.
+- **Never fail the user's job.** Every error in `src/main.js` and `src/post.js` ends as `core.warning`.
+- **Keep the numbers machine-readable.** When the report or the summary gains a figure, add it to `src/export.js` too, with its unit in the field name. Change `FORMAT` when a field is removed or changes meaning.
+- Send data only to GitHub's own API and artifacts, never to another service.
+
+## Security
+
+- Step and job names come from the workflow and can hold text from a pull request. Escape them with `escapeHtml` in HTML, `cell` in the summary's Markdown, and `textContent` in `src/client.js`. A test in `test/report.test.js` covers this. Keep it passing.
+- The report must work without JavaScript. The post step draws the SVG with `src/chart.js`, and `src/client.js` only adds zooming and tooltips.
+
+## Checking on a real runner
+
+Unit tests cannot check `/proc`, cgroups or wait times. Do this for any change to measuring or judging:
+
+1. Push the branch and run `gh workflow run demo.yml --ref <branch>`. The demo checks the action out, so it runs the branch's code.
+2. List the artifacts with `gh api repos/ma-chisuke/senritsu/actions/runs/<run>/artifacts`, and fetch each with `gh api repos/ma-chisuke/senritsu/actions/artifacts/<id>/zip > <name>`. The files are not zipped, despite the path.
+3. In the `known-load` job, check `limitedBy` in the JSON:
+   - `idle`: "Idle for 8s" and "Hold 4 GB for 8s". Holding memory is not waiting for memory.
+   - `oneCore`: "One core for 10s".
+   - `cpu`: "All cores for 10s".
+   - `disk`: "Write 3 GB" and "Write 2 GB in a container".
+   - `network`: "Download about 1 GB".
+
+The thresholds in `src/limit.js` come from these runs. Change them only together with demo results.
+
+## Documentation
+
+- README.md and README.ja.md say the same things. Change both.
+- `docs/report-light.png` and `docs/report-dark.png` show a report from a real demo run, never made-up data. Redraw them when the report's look changes.
+- Text that users read is in short, plain sentences. This covers the READMEs, the summary, the report and warnings.
+
+## Pull requests and releases
+
+- Change `main` only through pull requests. Write commit messages with an imperative subject line and a body that says why.
+- To release `vX.Y.Z`:
+  1. Open a pull request that runs `npm version X.Y.Z --no-git-tag-version` and changes `@v…` in both READMEs.
+  2. After it is merged, run the demo on `main`.
+  3. Run `gh release create vX.Y.Z --target <merge commit>`.
+- Never move or reuse a tag.
+
+`tmp/` is local scratch space that git ignores. Do not depend on its contents.
