@@ -85,6 +85,7 @@ test("draws the wait times only when the kernel reports them", () => {
   const job = { start: 0, end: 1000, cores: 4, memTotal: 1, steps: [] };
   const chart = (p) => renderChart({ ...job, points: [{ ...quiet, t: 1000, mem: 0, read: 0, write: 0, ...p }] }, { width: 1000 });
   assert.ok(chart({}).includes("Waiting for"));
+  assert.ok(chart({}).includes("Top: all of the runner's memory"));
   assert.ok(!chart({ waitIo: null }).includes("Waiting for"));
 });
 

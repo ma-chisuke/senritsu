@@ -43,6 +43,7 @@ export function panels(data) {
       series: [{ key: "mem", label: "Memory" }],
       max: data.memTotal,
       format: bytes,
+      note: "Top: all of the runner's memory",
     },
     {
       title: "Network",

@@ -43,7 +43,7 @@ senritsu has not reached version 1 yet. Until then, a release that raises the mi
 When the job ends, senritsu adds three things to the run:
 
 - **A table in the job summary** with the time, CPU, memory, network and disk use of each step, and what limited it. Above it is the most of the disk that was in use and the free space at that time, with a warning when the free space fell below 5% of the disk or 1 GB.
-- **An HTML report**, linked from the summary. It opens in the browser without unzipping. Point at the charts to read the values, and select a step or drag across the charts to zoom in.
+- **An HTML report**, linked from the summary. It opens in the browser without unzipping. Point at the charts to read the values, and select a step or drag across the charts to zoom in. The top of the CPU chart is all of the runner's cores, and the top of the memory chart is all of its memory, so their height is the share in use.
 
 - **The numbers as JSON**, for scripts and AI agents. It holds the totals and the "Limited by" value of each step, and every sample. Units are in the field names, such as `cpuPercent` or `diskWrittenBytes`, and the file explains the less obvious fields in `definitions`.
 
