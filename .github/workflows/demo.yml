@@ -195,7 +195,7 @@ jobs:
           persist-credentials: false
       - name: Install packages
         working-directory: project
-        run: npm ci
+        run: npm ci --legacy-peer-deps # as the project's own CI installs
       - name: Build
         working-directory: project
         run: npm run build
@@ -283,8 +283,8 @@ jobs:
       # pgbench comes with the runner image, but it is not on the PATH.
       - name: Find pgbench
         run: ls -d /usr/lib/postgresql/*/bin | tail -1 >> "$GITHUB_PATH"
-      - name: Load 3 million rows
-        run: pgbench -i -s 30 postgres
+      - name: Load 10 million rows
+        run: pgbench -i -s 100 postgres
       - name: Read and write for 20s
         run: pgbench -c 8 -j 4 -T 20 postgres
       - name: Read only for 20s
