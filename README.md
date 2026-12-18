@@ -10,6 +10,8 @@ Every step and every resource share one time axis, so you can see at a glance wh
   <img alt="A report: the steps of a Go build run along the top, with CPU, memory, network, disk, disk space and wait time charts below them on the same time axis. CPU stays near 100% during the build, and tasks wait for the CPU." src="docs/report-light.png">
 </picture>
 
+**[Open a sample report](https://ma-chisuke.github.io/senritsu/)** to try it: point at the charts, select a step, or drag to zoom in. It is from a job that installs, builds and tests a Node project. Its numbers are also there as [JSON](https://ma-chisuke.github.io/senritsu/sample.json).
+
 > [!NOTE]
 > senritsu is at an early stage. The report and the inputs can still change between versions.
 

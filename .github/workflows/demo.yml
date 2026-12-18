@@ -290,3 +290,41 @@ jobs:
         run: pgbench -c 8 -j 4 -T 20 postgres
       - name: Read only for 20s
         run: pgbench -S -c 8 -j 4 -T 20 postgres
+  # Makes the page that the READMEs link to as a sample: the Node job's report, with its JSON next to it.
+  sample:
+    needs: node-project
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: senritsu-node-project-*
+          path: site
+          merge-multiple: true
+      # A visitor cannot open the run's artifacts without signing in to GitHub, so the report's link goes to the copy of the JSON instead.
+      - name: Make the page
+        run: |
+          mv site/senritsu-node-project-*.html site/index.html
+          mv site/senritsu-node-project-*.json site/sample.json
+          sed -i -E 's#href="[^"]*/artifacts/[0-9]+"#href="sample.json"#' site/index.html
+          grep -q 'href="sample.json"' site/index.html
+          ls -l site
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+  # Only a run on main publishes the page, so the sample is always from the code of main.
+  publish-sample:
+    if: github.ref == 'refs/heads/main'
+    needs: sample
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

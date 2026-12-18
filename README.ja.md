@@ -10,6 +10,8 @@ senritsu は、GitHub Actions のジョブで、どのステップが runner の
   <img alt="レポートの画面。上に Go のビルドのステップが並び、その下に CPU・メモリ・ネットワーク・ディスク・ディスク容量・待ち時間のグラフが同じ時間軸で並ぶ。ビルドの間、CPU は100%近くで推移し、CPU 待ちが起きている。" src="docs/report-light.png">
 </picture>
 
+**[サンプルのレポートを開く](https://ma-chisuke.github.io/senritsu/)** と、実際に試せる。グラフにマウスを乗せる、ステップを選ぶ、ドラッグして拡大する、といった操作ができる。Node のプロジェクトをインストール、ビルド、テストするジョブのレポートである。同じ数値の [JSON](https://ma-chisuke.github.io/senritsu/sample.json) もある。
+
 > [!NOTE]
 > senritsu はまだ初期の段階で、レポートの形や入力はバージョンによって変わることがある。
 
