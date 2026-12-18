@@ -36,6 +36,8 @@ In a private repository, the job also needs permission to read its own step time
 
 Without it, the report still has the charts, but they are not divided into steps.
 
+senritsu has not reached version 1 yet. Until then, a release that raises the middle number, such as 0.5 to 0.6, can change the JSON format or how steps are judged. The release notes say what changed.
+
 ## What you get
 
 When the job ends, senritsu adds three things to the run:
