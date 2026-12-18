@@ -96838,10 +96838,11 @@ var client = new DefaultArtifactClient();
 var MIN_MS = 2500;
 var CPU_FULL = 85;
 var MEMORY_WAIT = 20;
+var MEMORY_LEFT = 5;
 var DISK_WAIT = 40;
 var NETWORK_BUSY = 1e7;
 var LIMITS = {
-  memory: { label: "Memory", help: "tasks were waiting for memory to be freed" },
+  memory: { label: "Memory", help: "memory was almost used up, or tasks were waiting for it to be freed" },
   cpu: { label: "CPU", help: "all cores were busy" },
   disk: { label: "Disk", help: "tasks were waiting for the disk" },
   network: { label: "Network?", help: "the network was busy and nothing else was; this is a guess, because waiting for the network cannot be measured" },
@@ -96850,9 +96851,9 @@ var LIMITS = {
   idle: { label: "Runner idle", help: "the step slept or waited for something outside the runner" },
   mixed: { label: "Mixed", help: "no single cause covered half of the time" }
 };
-function causeOf(p, cores) {
+function causeOf(p, { cores, memTotal }) {
   const busyCores = p.cpu / 100 * cores;
-  if (p.waitMemory >= MEMORY_WAIT) return "memory";
+  if (p.waitMemory >= MEMORY_WAIT || p.mem > memTotal * (1 - MEMORY_LEFT / 100)) return "memory";
   if (p.cpu >= CPU_FULL) return "cpu";
   if (p.waitIo >= DISK_WAIT) return "disk";
   if (p.rx + p.tx >= NETWORK_BUSY) return "network";
@@ -96861,18 +96862,35 @@ function causeOf(p, cores) {
   if (busyCores < 0.5 && p.waitIo !== null) return "idle";
   return "mixed";
 }
-function limitOf(points, cores) {
+function limitOf(points, runner) {
   const time = points.reduce((sum, p) => sum + p.dt, 0);
   if (time < MIN_MS) return null;
   const covered = {};
   for (const p of points) {
-    const cause2 = causeOf(p, cores);
+    const cause2 = causeOf(p, runner);
     covered[cause2] = (covered[cause2] ?? 0) + p.dt;
   }
   const [cause, ms] = Object.entries(covered).sort((a, b) => b[1] - a[1])[0];
   return ms >= time / 2 ? cause : "mixed";
 }
 var limitLabel = (limit) => limit ? LIMITS[limit].label : "\u2013";
+
+// src/overlap.js
+function lanes(steps) {
+  const ends = [];
+  const lane = steps.map((s) => {
+    let i = ends.findIndex((end) => end <= s.start);
+    if (i === -1) i = ends.length;
+    ends[i] = s.end;
+    return i;
+  });
+  return { lane, count: Math.max(1, ends.length) };
+}
+function alongside(steps) {
+  return steps.map(
+    (s, i) => steps.flatMap((o, j) => j !== i && o.start < s.end && s.start < o.end ? [j] : [])
+  );
+}
 
 // src/stats.js
 function readLog(text) {
@@ -96956,10 +96974,11 @@ var DEFINITIONS = {
   waitCpuPercent: "Share of the time in which at least one task was ready to run but had no core.",
   waitDiskPercent: "Share of the time in which at least one task was waiting for the disk.",
   waitMemoryPercent: "Share of the time in which at least one task was waiting for memory to be freed.",
-  waitScope: "Where wait times were read: a cgroup such as /system.slice (the runner and Docker's containers, without the kernel's own threads), or system for the whole machine.",
+  waitScope: "Where wait times were read: a cgroup such as /system.slice (the runner and Docker's containers, without the kernel's own threads), / for the job's own container, or system for the whole machine.",
   memoryUsedBytes: "MemTotal minus MemAvailable.",
   diskUsedBytes: "Used space on the disk that holds the workspace.",
   diskUsedChangeBytes: "How much the used disk space grew during the step. Negative when files were deleted.",
+  ranWithSteps: "Numbers of the steps that ran at the same time as this one, as background steps or in a parallel group. The figures of such a step are for the whole runner, so they include those steps' use.",
   overhead: "What senritsu's own sampler used while the steps ran. samplerNice is its scheduling priority: 19 is the lowest.",
   samples: "One row per sampling interval. startSeconds counts from the start of the job.",
   limitedBy: Object.fromEntries(Object.entries(LIMITS).map(([key, l]) => [key, l.help]))
@@ -96972,7 +96991,7 @@ function meanOf(points, key) {
   const time = known.reduce((sum, p) => sum + p.dt, 0);
   return time > 0 ? known.reduce((sum, p) => sum + p[key] * p.dt, 0) / time : null;
 }
-function stepRow(s, i, data) {
+function stepRow(s, i, data, along) {
   const points = pointsIn(data.points, s.start, s.end);
   const v = summarize(points);
   const before = data.points[data.points.indexOf(points[0]) - 1] ?? points[0];
@@ -96985,8 +97004,9 @@ function stepRow(s, i, data) {
     startSeconds: r1((s.start - data.start) / 1e3),
     seconds: r1((s.end - s.start) / 1e3),
     failed: s.failed,
+    ranWithSteps: along[i].map((j) => j + 1),
     samples: points.length,
-    limitedBy: limitOf(points, data.cores),
+    limitedBy: limitOf(points, data),
     cpuMeanPercent: r1(v?.cpuMean),
     cpuMaxPercent: r1(v?.cpuMax),
     memoryMaxBytes: whole(v?.memMax),
@@ -97001,6 +97021,7 @@ function stepRow(s, i, data) {
   };
 }
 function toJson(data) {
+  const along = alongside(data.steps);
   return {
     format: FORMAT,
     job: data.job,
@@ -97018,7 +97039,7 @@ function toJson(data) {
       waitScope: data.pressure ?? "system"
     },
     overhead: data.overhead ?? null,
-    steps: data.steps.map((s, i) => stepRow(s, i, data)),
+    steps: data.steps.map((s, i) => stepRow(s, i, data, along)),
     samples: data.points.map((p) => ({
       startSeconds: r1((p.t - p.dt - data.start) / 1e3),
       seconds: r1(p.dt / 1e3),
@@ -97170,12 +97191,13 @@ function fitLabel(step, index, room) {
 function layout(data, width, from = data.start, to = data.end) {
   const plot = width - LEFT - RIGHT;
   const span = Math.max(1, to - from);
+  const top = STRIP_TOP + lanes(data.steps).count * STRIP_HEIGHT;
   return {
     plot,
     x: (t) => LEFT + (t - from) / span * plot,
     time: (x) => from + (x - LEFT) / plot * span,
-    top: STRIP_TOP + STRIP_HEIGHT,
-    bottom: STRIP_TOP + STRIP_HEIGHT + panels(data).length * (PANEL_GAP + PANEL_HEIGHT)
+    top,
+    bottom: top + panels(data).length * (PANEL_GAP + PANEL_HEIGHT)
   };
 }
 function renderChart(data, { width, from = data.start, to = data.end }) {
@@ -97184,17 +97206,21 @@ function renderChart(data, { width, from = data.start, to = data.end }) {
   const clampX = (t) => Math.min(LEFT + plot, Math.max(LEFT, x(t)));
   const out = [];
   const f = (n) => n.toFixed(1);
+  const { lane } = lanes(data.steps);
+  let firstRow = 0;
+  const shaded = lane.map((n) => n === 0 && firstRow++ % 2 === 1);
   data.steps.forEach((s, i) => {
     if (s.end <= from || s.start >= to) return;
     const a = clampX(s.start);
     const w = Math.max(1, clampX(s.end) - a);
-    if (i % 2 === 1) {
+    const y = STRIP_TOP + lane[i] * STRIP_HEIGHT;
+    if (shaded[i]) {
       out.push(`<rect class="band" x="${f(a)}" y="${top}" width="${f(w)}" height="${bottom - top}"/>`);
     }
     const block = w > 4 ? w - 2 : w;
     const label = fitLabel(s, i, block - 12);
     out.push(
-      `<g class="step${s.failed ? " failed" : ""}" data-step="${i}"><title>${escapeHtml(s.name)} (${escapeHtml(duration2(s.end - s.start))})</title><rect x="${f(a)}" y="${STRIP_TOP}" width="${f(block)}" height="${STRIP_HEIGHT - 4}" rx="${block > 8 ? 4 : 0}"/>` + (label ? `<text x="${f(a + block / 2)}" y="${STRIP_TOP + 16}" text-anchor="middle">${escapeHtml(label)}</text>` : "") + `</g>`
+      `<g class="step${s.failed ? " failed" : ""}" data-step="${i}"><title>${escapeHtml(s.name)} (${escapeHtml(duration2(s.end - s.start))})</title><rect x="${f(a)}" y="${y}" width="${f(block)}" height="${STRIP_HEIGHT - 4}" rx="${block > 8 ? 4 : 0}"/>` + (label ? `<text x="${f(a + block / 2)}" y="${y + 16}" text-anchor="middle">${escapeHtml(label)}</text>` : "") + `</g>`
     );
   });
   const visible = data.points.filter((p) => p.t > from && p.t - p.dt < to);
@@ -97273,7 +97299,8 @@ function renderSummary(data, reportUrl, jsonUrl = "") {
   if (reportUrl) facts.unshift(`**[Open the timeline](${reportUrl})**`);
   lines.push(facts.join(" \xB7 "), "");
   if (lowDisk(data)) lines.push("> [!WARNING]", "> The disk ran low on space.", "");
-  const rows = steps.map((s) => ({ ...s, points: pointsIn(points, s.start, s.end) })).filter((s) => s.points.length > 0);
+  const along = alongside(steps);
+  const rows = steps.map((s, i) => ({ ...s, together: along[i].length > 0, points: pointsIn(points, s.start, s.end) })).filter((s) => s.points.length > 0);
   if (rows.length > 0) {
     lines.push(
       "| Step | Time | Limited by | CPU avg / max | CPU over time | Memory max | Downloaded | Disk written |",
@@ -97282,8 +97309,11 @@ function renderSummary(data, reportUrl, jsonUrl = "") {
     for (const s of rows) {
       const v = summarize(s.points);
       lines.push(
-        `| ${s.failed ? "\u274C " : ""}${cell(s.name)} | ${duration2(s.end - s.start)} | ${limitLabel(limitOf(s.points, cores))} | ${percent(v.cpuMean)} / ${percent(v.cpuMax)} | \`${sparkline(s.points.map((p) => p.cpu))}\` | ${bytes(v.memMax)} | ${bytes(v.rx)} | ${bytes(v.write)} |`
+        `| ${s.failed ? "\u274C " : ""}${cell(s.name)}${s.together ? " \u2225" : ""} | ${duration2(s.end - s.start)} | ${limitLabel(limitOf(s.points, data))} | ${percent(v.cpuMean)} / ${percent(v.cpuMax)} | \`${sparkline(s.points.map((p) => p.cpu))}\` | ${bytes(v.memMax)} | ${bytes(v.rx)} | ${bytes(v.write)} |`
       );
+    }
+    if (rows.some((s) => s.together)) {
+      lines.push("", "\u2225 Ran at the same time as other steps. Its figures are for the whole runner, so they include theirs.");
     }
     const hidden = steps.length - rows.length;
     if (hidden > 0) lines.push("", `${hidden} steps were too short to measure.`);
@@ -97335,12 +97365,13 @@ line.s1,line.s2,line.s3{stroke-width:2}
 .cross{stroke:var(--ink2);pointer-events:none}
 .selection{fill:var(--s1);opacity:.15;pointer-events:none}
 #tip{position:fixed;z-index:1;pointer-events:none;background:var(--surface);border:1px solid var(--grid);border-radius:8px;padding:8px 12px;max-width:320px;box-shadow:0 4px 16px #0003;font-size:13px}
-#tip strong{overflow-wrap:anywhere}
+#tip strong{display:block;overflow-wrap:anywhere}
 #tip .row{display:flex;align-items:center;gap:8px}
 #tip b{font-weight:600;min-width:72px;font-variant-numeric:tabular-nums}
 #tip span{color:var(--ink2)}
 .key{width:12px;height:2px;background:var(--s1)}.k2{background:var(--s2)}.k3{background:var(--s3)}
 .help{margin:16px 0 0;padding:0 12px;list-style:none;font-size:13px}
+.with{display:block;font-size:12px}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
 th{font-weight:600;color:var(--ink2);text-align:right;white-space:nowrap}
 td{text-align:right;white-space:nowrap}
@@ -97353,15 +97384,19 @@ html:not(.js) td button{pointer-events:none}
 `;
 function table(data) {
   const found = /* @__PURE__ */ new Set();
+  const along = alongside(data.steps);
   const rows = data.steps.map((s, i) => {
     const points = pointsIn(data.points, s.start, s.end);
     const v = summarize(points);
-    const limit = limitOf(points, data.cores);
+    const limit = limitOf(points, data);
     if (limit) found.add(limit);
     const cells = v ? [percent(v.cpuMean), percent(v.cpuMax), bytes(v.memMax), bytes(v.rx), bytes(v.tx), bytes(v.read), bytes(v.write)] : Array(7).fill("\u2013");
-    return `<tr><td class="muted">${i + 1}</td><td><button type="button" data-step="${i}">${s.failed ? "\u2715 Failed: " : ""}${escapeHtml(s.name)}</button></td><td>${escapeHtml(duration2(s.end - s.start))}</td><td>${limitLabel(limit)}</td>${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`;
+    return `<tr><td class="muted">${i + 1}</td><td><button type="button" data-step="${i}">${s.failed ? "\u2715 Failed: " : ""}${escapeHtml(s.name)}</button>${along[i].length > 0 ? `<span class="with muted">with ${along[i].map((j) => j + 1).join(", ")}</span>` : ""}</td><td>${escapeHtml(duration2(s.end - s.start))}</td><td>${limitLabel(limit)}</td>${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`;
   });
   const help = Object.keys(LIMITS).filter((key) => found.has(key)).map((key) => `<li><strong>${LIMITS[key].label}</strong>: ${LIMITS[key].help}</li>`);
+  if (along.some((a) => a.length > 0)) {
+    help.push("<li><strong>with</strong>: the step ran at the same time as the steps listed, and its figures are for the whole runner, so they include theirs</li>");
+  }
   return `<table><thead><tr><th>#</th><th>Step</th><th>Time</th><th>Limited by</th><th>CPU avg</th><th>CPU max</th><th>Memory max</th><th>Downloaded</th><th>Uploaded</th><th>Disk read</th><th>Disk written</th></tr></thead><tbody>${rows.join("")}</tbody></table>${help.length > 0 ? `<ul class="help muted">${help.join("")}</ul>` : ""}`;
 }
 function renderReport(data) {
@@ -97385,7 +97420,7 @@ ${data.steps.length > 0 ? `<div class="card" style="margin-top:16px">${table(dat
 <div id="tip" hidden></div>
 </main>
 <script type="application/json" id="data">${json}</script>
-<script>${'(()=>{function E(t){let e=Math.round(t/1e3);if(e===0)return"<1s";if(e<60)return`${e}s`;let n=Math.floor(e/3600),s=Math.floor(e%3600/60);return n>0?`${n}h ${s}m`:`${s}m ${e%60}s`}function I(t){return t<1e6?`${Math.round(t/1e3)} KB`:t<1e9?`${t<1e7?(t/1e6).toFixed(1):Math.round(t/1e6)} MB`:`${(t/1e9).toFixed(1)} GB`}var W=t=>`${Math.round(t)}%`,q=t=>String(t).replace(/[&<>"\']/g,e=>({"&":"&amp;","<":"&lt;",">":"&gt;",\'"\':"&quot;","\'":"&#39;"})[e]);var u=68,H=16,U=4,z=28,T=96,D=40,ot=28,Z=t=>`${I(t)}/s`,Q={title:"Waiting for",series:[{key:"waitCpu",label:"CPU"},{key:"waitIo",label:"Disk"},{key:"waitMemory",label:"Memory"}],max:100,format:W,note:"Share of time in which any task was waiting"},rt=t=>t.points.every(e=>Q.series.every(n=>Number.isFinite(e[n.key])));function G(t){return[{title:"CPU",series:[{key:"cpu",label:"CPU"}],max:100,format:W,reference:t.cores>1?{value:100/t.cores}:null,note:t.cores>1?`Dashed line: 1 core = ${W(100/t.cores)}`:""},{title:"Memory",series:[{key:"mem",label:"Memory"}],max:t.memTotal,format:I},{title:"Network",series:[{key:"rx",label:"Download"},{key:"tx",label:"Upload"}],format:Z},{title:"Disk",series:[{key:"read",label:"Read"},{key:"write",label:"Write"}],format:Z},...t.points.every(e=>Number.isFinite(e.diskUsed))?[{title:"Disk space used",series:[{key:"diskUsed",label:"Disk space used"}],max:t.diskSize,format:I,note:`Free at the lowest: ${I(t.diskFreeMin)}`}]:[],...rt(t)?[Q]:[]]}function it(t){let e=10**Math.floor(Math.log10(Math.max(t,1e6)));return[1,2,4,6,8,10].map(n=>n*e).find(n=>n>=t)??10*e}function at(t,e){let n=[1,2,5,10,15,30,60,120,300,600,900,1800,3600,7200].map(s=>s*1e3);return n.find(s=>s/t*e>=72)??n.at(-1)}var ct=t=>{let e=Math.round(t/1e3),n=o=>String(o).padStart(2,"0"),s=Math.floor(e/3600);return`${s>0?`${s}:`:""}${s>0?n(Math.floor(e%3600/60)):Math.floor(e/60)}:${n(e%60)}`};function lt(t,e,n){if(t.length<=n)return t;let s=Math.ceil(t.length/n),o=[];for(let a=0;a<t.length;a+=s){let i=t.slice(a,a+s),d={t:i[Math.floor(i.length/2)].t,dt:i[0].dt};for(let y of e)d[y]=Math.max(...i.map(l=>l[y]));o.push(d)}return o}function dt(t,e){let n=0;for(let s of t)for(let o of e)n=Math.max(n,s[o]);return n}var C=t=>[...t].reduce((e,n)=>e+(n.codePointAt(0)>11904?12:6.6),0);function ht(t,e,n){let s=t.failed?"\\u2715 ":"",o=t.name.replace(/^((?:Post )?)Run [\\w.-]+\\//,"$1"),a=[t.name,o].find(d=>C(s+d)<=n);if(a)return s+a;let i=[...o];for(;i.length>5;){i.pop();let d=`${s}${i.join("").trimEnd()}\\u2026`;if(C(d)<=n)return d}return C(String(e+1))<=n?String(e+1):""}function _(t,e,n=t.start,s=t.end){let o=e-u-H,a=Math.max(1,s-n);return{plot:o,x:i=>u+(i-n)/a*o,time:i=>n+(i-u)/o*a,top:U+z,bottom:U+z+G(t).length*(D+T)}}function tt(t,{width:e,from:n=t.start,to:s=t.end}){let{plot:o,x:a,top:i,bottom:d}=_(t,e,n,s),y=s-n,l=r=>Math.min(u+o,Math.max(u,a(r))),m=[],f=r=>r.toFixed(1);t.steps.forEach((r,A)=>{if(r.end<=n||r.start>=s)return;let p=l(r.start),w=Math.max(1,l(r.end)-p);A%2===1&&m.push(`<rect class="band" x="${f(p)}" y="${i}" width="${f(w)}" height="${d-i}"/>`);let b=w>4?w-2:w,g=ht(r,A,b-12);m.push(`<g class="step${r.failed?" failed":""}" data-step="${A}"><title>${q(r.name)} (${q(E(r.end-r.start))})</title><rect x="${f(p)}" y="${U}" width="${f(b)}" height="${z-4}" rx="${b>8?4:0}"/>`+(g?`<text x="${f(p+b/2)}" y="${U+16}" text-anchor="middle">${q(g)}</text>`:"")+"</g>")});let L=t.points.filter(r=>r.t>n&&r.t-r.dt<s);G(t).forEach((r,A)=>{let p=i+A*(D+T)+D,w=r.series.map(c=>c.key),b=r.max??it(dt(t.points,w)),g=c=>p+T-Math.min(c,b)/b*T;if(m.push(`<text class="title" x="${u}" y="${p-12}">${r.title}</text>`),r.series.length>1){let c=u+C(r.title)+24;r.series.forEach((F,N)=>{m.push(`<line class="s${N+1}" x1="${c}" x2="${c+14}" y1="${p-16}" y2="${p-16}"/><text x="${c+20}" y="${p-12}">${F.label}</text>`),c+=20+C(F.label)+20})}for(let c of[0,b/2,b])m.push(`<line class="grid" x1="${u}" x2="${u+o}" y1="${f(g(c))}" y2="${f(g(c))}"/><text class="tick" x="${u-8}" y="${f(g(c)+4)}" text-anchor="end">${c===0?"0":r.format(c)}</text>`);if(r.reference){let c=f(g(r.reference.value));m.push(`<line class="reference" x1="${u}" x2="${u+o}" y1="${c}" y2="${c}"/>`)}r.note&&m.push(`<text x="${u+o}" y="${p-12}" text-anchor="end">${r.note}</text>`);let B=lt(L,w,Math.max(50,Math.floor(o/2)));if(B.length===0)return;let X=c=>f(l(c.t-c.dt/2));[...r.series.entries()].reverse().forEach(([c,F])=>{let N=B.map(Y=>`${X(Y)},${f(g(Y[F.key]))}`).join(" L"),V=p+T;m.push(`<path class="area a${c+1}" d="M${X(B[0])},${V} L${N} L${X(B.at(-1))},${V} Z"/><path class="line s${c+1}" d="M${N}"/>`)})});let R=at(y,o);for(let r=Math.ceil((n-t.start)/R)*R;r<=s-t.start;r+=R)m.push(`<text class="tick" x="${f(a(t.start+r))}" y="${d+20}" text-anchor="middle">${ct(r)}</text>`);let st=d+ot;return`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${e} ${st}" role="img" aria-label="CPU, memory, network, disk and wait times over time, divided by step. The table below sums up each step.">${m.join("")}<line class="cross" y1="${i}" y2="${d}" hidden=""/></svg>`}var h=JSON.parse(document.getElementById("data").textContent),$=document.getElementById("chart"),x=document.getElementById("tip"),et=document.getElementById("reset"),ut=document.getElementById("range"),M={from:h.start,to:h.end},k=null,v=()=>Math.max(560,Math.round($.clientWidth)),j=()=>_(h,v(),M.from,M.to);function O(){$.innerHTML=tt(h,{width:v(),...M});let t=M.from===h.start&&M.to===h.end;et.disabled=t,ut.textContent=t?"Select a step, or drag across the chart, to zoom in.":`Showing ${E(M.to-M.from)} of ${E(h.end-h.start)}.`,K()}function J(t,e){let s=(t+e)/2;e-t<3e3&&([t,e]=[s-3e3/2,s+3e3/2]),M={from:Math.max(h.start,t),to:Math.min(h.end,e)},O()}function nt(t){let e=h.steps[t],n=(e.end-e.start)*.03;J(e.start-n,e.end+n)}function K(){x.hidden=!0,$.querySelector(".cross")?.setAttribute("hidden","")}function P(t){let e=$.querySelector("svg").getBoundingClientRect();return(t.clientX-e.left)/e.width*v()}function S(t,e,n,s){let o=document.createElement(e);return s&&(o.className=s),o.textContent=n,t.append(o),o}function mt(t){let e=j(),n=P(t);if(n<u||n>v()-H)return K();let s=e.time(n),o=h.points[0];for(let l of h.points)Math.abs(l.t-l.dt/2-s)<Math.abs(o.t-o.dt/2-s)&&(o=l);let a=o.t-o.dt/2,i=$.querySelector(".cross");i.removeAttribute("hidden"),i.setAttribute("x1",e.x(a)),i.setAttribute("x2",e.x(a)),x.replaceChildren();let d=h.steps.find(l=>a>=l.start&&a<l.end);S(x,"strong",d?d.name:"Between steps"),S(x,"div",`${E(a-h.start)} from the start`,"muted");for(let l of G(h))l.series.forEach((m,f)=>{let L=S(x,"div","","row");S(L,"i","",`key k${f+1}`),S(L,"b",l.format(o[m.key])),S(L,"span",l.series.length>1?`${l.title} ${m.label==="CPU"?m.label:m.label.toLowerCase()}`:l.title)});x.hidden=!1;let y=t.clientX+16+x.offsetWidth>innerWidth?t.clientX-x.offsetWidth-16:t.clientX+16;x.style.left=`${Math.max(8,y)}px`,x.style.top=`${Math.max(8,Math.min(t.clientY+16,innerHeight-x.offsetHeight-8))}px`}$.addEventListener("pointerdown",t=>{t.button===0&&(k={x:P(t),step:t.target.closest("[data-step]")?.dataset.step})});$.addEventListener("pointermove",t=>{if(mt(t),!k||Math.abs(P(t)-k.x)<6)return;let e=j(),n=$.querySelector(".selection");n||(n=document.createElementNS("http://www.w3.org/2000/svg","rect"),n.setAttribute("class","selection"),n.setAttribute("y",e.top),n.setAttribute("height",e.bottom-e.top),$.querySelector("svg").append(n));let s=i=>Math.max(u,Math.min(v()-H,i)),[o,a]=[s(k.x),s(P(t))].sort((i,d)=>i-d);n.setAttribute("x",o),n.setAttribute("width",a-o)});addEventListener("pointerup",t=>{if(!k)return;let{x:e,step:n}=k;k=null;let s=P(t);if(Math.abs(s-e)>=6){let o=j(),a=y=>Math.max(u,Math.min(v()-H,y)),[i,d]=[a(e),a(s)].sort((y,l)=>y-l);J(o.time(i),o.time(d))}else n!==void 0&&nt(Number(n))});$.addEventListener("pointerleave",K);et.addEventListener("click",()=>J(h.start,h.end));for(let t of document.querySelectorAll("button[data-step]"))t.addEventListener("click",()=>{nt(Number(t.dataset.step)),$.scrollIntoView({block:"nearest"})});addEventListener("resize",O);document.documentElement.classList.add("js");O();})();\n'.replace(/<\/script/gi, "<\\/script")}</script>
+<script>${'(()=>{function I(t){let e=Math.round(t/1e3);if(e===0)return"<1s";if(e<60)return`${e}s`;let n=Math.floor(e/3600),s=Math.floor(e%3600/60);return n>0?`${n}h ${s}m`:`${s}m ${e%60}s`}function T(t){return t<1e6?`${Math.round(t/1e3)} KB`:t<1e9?`${t<1e7?(t/1e6).toFixed(1):Math.round(t/1e6)} MB`:`${(t/1e9).toFixed(1)} GB`}var W=t=>`${Math.round(t)}%`,q=t=>String(t).replace(/[&<>"\']/g,e=>({"&":"&amp;","<":"&lt;",">":"&gt;",\'"\':"&quot;","\'":"&#39;"})[e]);function X(t){let e=[];return{lane:t.map(s=>{let o=e.findIndex(i=>i<=s.start);return o===-1&&(o=e.length),e[o]=s.end,o}),count:Math.max(1,e.length)}}var u=68,P=16,Q=4,z=28,C=96,D=40,ct=28,Z=t=>`${T(t)}/s`,tt={title:"Waiting for",series:[{key:"waitCpu",label:"CPU"},{key:"waitIo",label:"Disk"},{key:"waitMemory",label:"Memory"}],max:100,format:W,note:"Share of time in which any task was waiting"},lt=t=>t.points.every(e=>tt.series.every(n=>Number.isFinite(e[n.key])));function R(t){return[{title:"CPU",series:[{key:"cpu",label:"CPU"}],max:100,format:W,reference:t.cores>1?{value:100/t.cores}:null,note:t.cores>1?`Dashed line: 1 core = ${W(100/t.cores)}`:""},{title:"Memory",series:[{key:"mem",label:"Memory"}],max:t.memTotal,format:T},{title:"Network",series:[{key:"rx",label:"Download"},{key:"tx",label:"Upload"}],format:Z},{title:"Disk",series:[{key:"read",label:"Read"},{key:"write",label:"Write"}],format:Z},...t.points.every(e=>Number.isFinite(e.diskUsed))?[{title:"Disk space used",series:[{key:"diskUsed",label:"Disk space used"}],max:t.diskSize,format:T,note:`Free at the lowest: ${T(t.diskFreeMin)}`}]:[],...lt(t)?[tt]:[]]}function dt(t){let e=10**Math.floor(Math.log10(Math.max(t,1e6)));return[1,2,4,6,8,10].map(n=>n*e).find(n=>n>=t)??10*e}function ht(t,e){let n=[1,2,5,10,15,30,60,120,300,600,900,1800,3600,7200].map(s=>s*1e3);return n.find(s=>s/t*e>=72)??n.at(-1)}var ut=t=>{let e=Math.round(t/1e3),n=o=>String(o).padStart(2,"0"),s=Math.floor(e/3600);return`${s>0?`${s}:`:""}${s>0?n(Math.floor(e%3600/60)):Math.floor(e/60)}:${n(e%60)}`};function mt(t,e,n){if(t.length<=n)return t;let s=Math.ceil(t.length/n),o=[];for(let i=0;i<t.length;i+=s){let a=t.slice(i,i+s),c={t:a[Math.floor(a.length/2)].t,dt:a[0].dt};for(let y of e)c[y]=Math.max(...a.map(d=>d[y]));o.push(c)}return o}function ft(t,e){let n=0;for(let s of t)for(let o of e)n=Math.max(n,s[o]);return n}var H=t=>[...t].reduce((e,n)=>e+(n.codePointAt(0)>11904?12:6.6),0);function pt(t,e,n){let s=t.failed?"\\u2715 ":"",o=t.name.replace(/^((?:Post )?)Run [\\w.-]+\\//,"$1"),i=[t.name,o].find(c=>H(s+c)<=n);if(i)return s+i;let a=[...o];for(;a.length>5;){a.pop();let c=`${s}${a.join("").trimEnd()}\\u2026`;if(H(c)<=n)return c}return H(String(e+1))<=n?String(e+1):""}function _(t,e,n=t.start,s=t.end){let o=e-u-P,i=Math.max(1,s-n),a=Q+X(t.steps).count*z;return{plot:o,x:c=>u+(c-n)/i*o,time:c=>n+(c-u)/o*i,top:a,bottom:a+R(t).length*(D+C)}}function et(t,{width:e,from:n=t.start,to:s=t.end}){let{plot:o,x:i,top:a,bottom:c}=_(t,e,n,s),y=s-n,d=r=>Math.min(u+o,Math.max(u,i(r))),m=[],f=r=>r.toFixed(1),{lane:v}=X(t.steps),ot=0,rt=v.map(r=>r===0&&ot++%2===1);t.steps.forEach((r,L)=>{if(r.end<=n||r.start>=s)return;let p=d(r.start),M=Math.max(1,d(r.end)-p),w=Q+v[L]*z;rt[L]&&m.push(`<rect class="band" x="${f(p)}" y="${a}" width="${f(M)}" height="${c-a}"/>`);let g=M>4?M-2:M,k=pt(r,L,g-12);m.push(`<g class="step${r.failed?" failed":""}" data-step="${L}"><title>${q(r.name)} (${q(I(r.end-r.start))})</title><rect x="${f(p)}" y="${w}" width="${f(g)}" height="${z-4}" rx="${g>8?4:0}"/>`+(k?`<text x="${f(p+g/2)}" y="${w+16}" text-anchor="middle">${q(k)}</text>`:"")+"</g>")});let it=t.points.filter(r=>r.t>n&&r.t-r.dt<s);R(t).forEach((r,L)=>{let p=a+L*(D+C)+D,M=r.series.map(l=>l.key),w=r.max??dt(ft(t.points,M)),g=l=>p+C-Math.min(l,w)/w*C;if(m.push(`<text class="title" x="${u}" y="${p-12}">${r.title}</text>`),r.series.length>1){let l=u+H(r.title)+24;r.series.forEach((F,N)=>{m.push(`<line class="s${N+1}" x1="${l}" x2="${l+14}" y1="${p-16}" y2="${p-16}"/><text x="${l+20}" y="${p-12}">${F.label}</text>`),l+=20+H(F.label)+20})}for(let l of[0,w/2,w])m.push(`<line class="grid" x1="${u}" x2="${u+o}" y1="${f(g(l))}" y2="${f(g(l))}"/><text class="tick" x="${u-8}" y="${f(g(l)+4)}" text-anchor="end">${l===0?"0":r.format(l)}</text>`);if(r.reference){let l=f(g(r.reference.value));m.push(`<line class="reference" x1="${u}" x2="${u+o}" y1="${l}" y2="${l}"/>`)}r.note&&m.push(`<text x="${u+o}" y="${p-12}" text-anchor="end">${r.note}</text>`);let k=mt(it,M,Math.max(50,Math.floor(o/2)));if(k.length===0)return;let G=l=>f(d(l.t-l.dt/2));[...r.series.entries()].reverse().forEach(([l,F])=>{let N=k.map(Y=>`${G(Y)},${f(g(Y[F.key]))}`).join(" L"),V=p+C;m.push(`<path class="area a${l+1}" d="M${G(k[0])},${V} L${N} L${G(k.at(-1))},${V} Z"/><path class="line s${l+1}" d="M${N}"/>`)})});let U=ht(y,o);for(let r=Math.ceil((n-t.start)/U)*U;r<=s-t.start;r+=U)m.push(`<text class="tick" x="${f(i(t.start+r))}" y="${c+20}" text-anchor="middle">${ut(r)}</text>`);let at=c+ct;return`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${e} ${at}" role="img" aria-label="CPU, memory, network, disk and wait times over time, divided by step. The table below sums up each step.">${m.join("")}<line class="cross" y1="${a}" y2="${c}" hidden=""/></svg>`}var h=JSON.parse(document.getElementById("data").textContent),$=document.getElementById("chart"),x=document.getElementById("tip"),nt=document.getElementById("reset"),xt=document.getElementById("range"),b={from:h.start,to:h.end},S=null,A=()=>Math.max(560,Math.round($.clientWidth)),j=()=>_(h,A(),b.from,b.to);function O(){$.innerHTML=et(h,{width:A(),...b});let t=b.from===h.start&&b.to===h.end;nt.disabled=t,xt.textContent=t?"Select a step, or drag across the chart, to zoom in.":`Showing ${I(b.to-b.from)} of ${I(h.end-h.start)}.`,K()}function J(t,e){let s=(t+e)/2;e-t<3e3&&([t,e]=[s-3e3/2,s+3e3/2]),b={from:Math.max(h.start,t),to:Math.min(h.end,e)},O()}function st(t){let e=h.steps[t],n=(e.end-e.start)*.03;J(e.start-n,e.end+n)}function K(){x.hidden=!0,$.querySelector(".cross")?.setAttribute("hidden","")}function B(t){let e=$.querySelector("svg").getBoundingClientRect();return(t.clientX-e.left)/e.width*A()}function E(t,e,n,s){let o=document.createElement(e);return s&&(o.className=s),o.textContent=n,t.append(o),o}function $t(t){let e=j(),n=B(t);if(n<u||n>A()-P)return K();let s=e.time(n),o=h.points[0];for(let d of h.points)Math.abs(d.t-d.dt/2-s)<Math.abs(o.t-o.dt/2-s)&&(o=d);let i=o.t-o.dt/2,a=$.querySelector(".cross");a.removeAttribute("hidden"),a.setAttribute("x1",e.x(i)),a.setAttribute("x2",e.x(i)),x.replaceChildren();let c=h.steps.filter(d=>i>=d.start&&i<d.end);c.length===0&&E(x,"strong","Between steps");for(let d of c)E(x,"strong",d.name);E(x,"div",`${I(i-h.start)} from the start`,"muted");for(let d of R(h))d.series.forEach((m,f)=>{let v=E(x,"div","","row");E(v,"i","",`key k${f+1}`),E(v,"b",d.format(o[m.key])),E(v,"span",d.series.length>1?`${d.title} ${m.label==="CPU"?m.label:m.label.toLowerCase()}`:d.title)});x.hidden=!1;let y=t.clientX+16+x.offsetWidth>innerWidth?t.clientX-x.offsetWidth-16:t.clientX+16;x.style.left=`${Math.max(8,y)}px`,x.style.top=`${Math.max(8,Math.min(t.clientY+16,innerHeight-x.offsetHeight-8))}px`}$.addEventListener("pointerdown",t=>{t.button===0&&(S={x:B(t),step:t.target.closest("[data-step]")?.dataset.step})});$.addEventListener("pointermove",t=>{if($t(t),!S||Math.abs(B(t)-S.x)<6)return;let e=j(),n=$.querySelector(".selection");n||(n=document.createElementNS("http://www.w3.org/2000/svg","rect"),n.setAttribute("class","selection"),n.setAttribute("y",e.top),n.setAttribute("height",e.bottom-e.top),$.querySelector("svg").append(n));let s=a=>Math.max(u,Math.min(A()-P,a)),[o,i]=[s(S.x),s(B(t))].sort((a,c)=>a-c);n.setAttribute("x",o),n.setAttribute("width",i-o)});addEventListener("pointerup",t=>{if(!S)return;let{x:e,step:n}=S;S=null;let s=B(t);if(Math.abs(s-e)>=6){let o=j(),i=y=>Math.max(u,Math.min(A()-P,y)),[a,c]=[i(e),i(s)].sort((y,d)=>y-d);J(o.time(a),o.time(c))}else n!==void 0&&st(Number(n))});$.addEventListener("pointerleave",K);nt.addEventListener("click",()=>J(h.start,h.end));for(let t of document.querySelectorAll("button[data-step]"))t.addEventListener("click",()=>{st(Number(t.dataset.step)),$.scrollIntoView({block:"nearest"})});addEventListener("resize",O);document.documentElement.classList.add("js");O();})();\n'.replace(/<\/script/gi, "<\\/script")}</script>
 </html>
 `;
 }

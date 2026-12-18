@@ -102,8 +102,6 @@ jobs:
           path: .senritsu
           persist-credentials: false
       - uses: ./.senritsu
-      - name: Show the cgroup
-        run: cat /proc/self/cgroup; ls /sys/fs/cgroup | head -50; cat /sys/fs/cgroup/io.pressure || true
       - name: Idle for 8s
         run: sleep 8
       - name: One core for 10s
@@ -121,7 +119,8 @@ jobs:
       contents: read
       actions: read
     env:
-      # Touches every page of a buffer again and again, so that pages are swapped in and out.
+      # Touches every page of a buffer again and again, so that pages are swapped in and out. The
+      # kernel is asked to end this process, not the runner, if memory runs out.
       TOUCH: |
         import sys, time
         size = int(sys.argv[1])
@@ -140,13 +139,6 @@ jobs:
           path: .senritsu
           persist-credentials: false
       - uses: ./.senritsu
-      - name: Show memory and swap
-        run: free -m; swapon --show; cat /proc/pressure/memory
-      - name: Pull an image
-        run: docker pull python:3.13-slim
-      - name: Use 2 GB in a container limited to 1 GB
-        continue-on-error: true
-        run: docker run --rm --memory=1g --memory-swap=4g python:3.13-slim python -c "$TOUCH" "$((2 << 30))"
       - name: Use 2 GB more than the runner has
         continue-on-error: true
         run: timeout 120 python3 -c "$TOUCH" "$(( $(awk '/MemTotal/ {print $2}' /proc/meminfo) * 1024 + (2 << 30) ))"

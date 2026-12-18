@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { renderChart } from "../src/chart.js";
 import { toJson } from "../src/export.js";
 import { limitOf } from "../src/limit.js";
+import { alongside, lanes } from "../src/overlap.js";
 import { parseSample } from "../src/proc.js";
 import { renderReport } from "../src/report.js";
 import { lowest, pointsIn, readLog, summarize, toPoints } from "../src/stats.js";
@@ -58,7 +59,8 @@ test("closes the running step at the end and drops this post step and steps that
 });
 
 const quiet = { dt: 1000, cpu: 2, rx: 0, tx: 0, waitCpu: 0, waitMemory: 0, waitIo: 0 };
-const limit = (...points) => limitOf(points.map((p) => ({ ...quiet, ...p })), 4);
+const runner = { cores: 4, memTotal: 16e9 };
+const limit = (...points) => limitOf(points.map((p) => ({ ...quiet, ...p })), runner);
 
 test("names the cause that covers at least half of a step", () => {
   assert.equal(limit({}, {}, {}), "idle");
@@ -68,12 +70,13 @@ test("names the cause that covers at least half of a step", () => {
   assert.equal(limit({ waitIo: 1 }, { waitIo: 91 }, { waitIo: 55 }), "disk");
   assert.equal(limit({ rx: 60e6 }, { rx: 90e6 }, {}), "network");
   assert.equal(limit({ cpu: 100, waitMemory: 50 }, { waitMemory: 30 }, {}), "memory");
+  assert.equal(limit({ cpu: 60, mem: 15.5e9 }, { mem: 15.9e9 }, { mem: 14e9 }), "memory");
   assert.equal(limit({ cpu: 100 }, { waitIo: 90 }, {}), "mixed");
 });
 
 test("does not name a cause that it cannot know", () => {
   assert.equal(limit({ cpu: 100 }, { cpu: 100 }), null);
-  assert.equal(limitOf([], 4), null);
+  assert.equal(limitOf([], runner), null);
   const unknown = { waitCpu: null, waitMemory: null, waitIo: null };
   assert.equal(limit(unknown, unknown, unknown), "mixed");
 });
@@ -142,4 +145,25 @@ test("handles a job of many hours", () => {
   assert.doesNotThrow(() => renderSummary(job, ""));
   assert.equal(lowest([...points.map(() => 5), null, 3]), 3);
   assert.equal(lowest([null, undefined]), null);
+});
+
+test("gives steps that run at the same time rows of their own, and says so", () => {
+  const at = (start, end, name = `s${start}`) => ({ name, start: start * 1000, end: end * 1000, failed: false });
+  const one = [at(0, 4), at(4, 4), at(4, 9)];
+  assert.deepEqual(lanes(one), { lane: [0, 0, 0], count: 1 });
+  assert.deepEqual(alongside(one), [[], [], []]);
+  // A parallel group of two steps, then a background step beside two more steps.
+  const steps = [at(0, 10), at(0, 5), at(0, 10, "Parallel group"), at(10, 30), at(10, 18), at(18, 30)];
+  assert.deepEqual(lanes(steps), { lane: [0, 1, 2, 0, 1, 1], count: 3 });
+  assert.deepEqual(alongside(steps)[1], [0, 2]);
+  assert.deepEqual(alongside(steps)[3], [4, 5]);
+
+  const points = Array.from({ length: 30 }, (_, i) => ({ ...quiet, t: (i + 1) * 1000, mem: 1, read: 0, write: 0 }));
+  const job = { ...data, job: "j", end: 30000, points };
+  const rows = (s) => [...renderChart({ ...job, steps: s }, { width: 1000 }).matchAll(/<\/title><rect x="[^"]*" y="(\d+)"/g)].map((m) => Number(m[1]));
+  assert.deepEqual(rows(steps), [4, 32, 60, 4, 32, 32]);
+  assert.deepEqual(rows(one), [4, 4, 4]);
+  assert.ok(renderSummary({ ...job, steps }, "").includes("s10 ∥"));
+  assert.ok(!renderSummary({ ...job, steps: one }, "").includes("∥"));
+  assert.deepEqual(toJson({ ...job, steps }).steps[3].ranWithSteps, [5, 6]);
 });

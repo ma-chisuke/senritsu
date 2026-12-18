@@ -71,8 +71,9 @@ function show(event) {
   cross.setAttribute("x2", g.x(at));
 
   tip.replaceChildren();
-  const step = data.steps.find((s) => at >= s.start && at < s.end);
-  add(tip, "strong", step ? step.name : "Between steps");
+  const steps = data.steps.filter((s) => at >= s.start && at < s.end);
+  if (steps.length === 0) add(tip, "strong", "Between steps");
+  for (const s of steps) add(tip, "strong", s.name);
   add(tip, "div", `${duration(at - data.start)} from the start`, "muted");
   for (const panel of panels(data)) {
     panel.series.forEach((s, n) => {

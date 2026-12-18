@@ -5,12 +5,13 @@
 const MIN_MS = 2500; // Step times can be off by a second, so shorter steps are left open.
 const CPU_FULL = 85; // % of all cores
 const MEMORY_WAIT = 20; // % of the time
+const MEMORY_LEFT = 5; // % of the memory still available
 const DISK_WAIT = 40; // % of the time
 const NETWORK_BUSY = 10e6; // bytes/s
 
 /** Disk and memory waits are measured by the kernel. Network waits are not, hence the "?". */
 export const LIMITS = {
-  memory: { label: "Memory", help: "tasks were waiting for memory to be freed" },
+  memory: { label: "Memory", help: "memory was almost used up, or tasks were waiting for it to be freed" },
   cpu: { label: "CPU", help: "all cores were busy" },
   disk: { label: "Disk", help: "tasks were waiting for the disk" },
   network: { label: "Network?", help: "the network was busy and nothing else was; this is a guess, because waiting for the network cannot be measured" },
@@ -20,9 +21,11 @@ export const LIMITS = {
   mixed: { label: "Mixed", help: "no single cause covered half of the time" },
 };
 
-function causeOf(p, cores) {
+// When memory runs out, swapping makes the kernel's memory waits come and go, so a nearly full
+// memory counts as well.
+function causeOf(p, { cores, memTotal }) {
   const busyCores = (p.cpu / 100) * cores;
-  if (p.waitMemory >= MEMORY_WAIT) return "memory";
+  if (p.waitMemory >= MEMORY_WAIT || p.mem > memTotal * (1 - MEMORY_LEFT / 100)) return "memory";
   if (p.cpu >= CPU_FULL) return "cpu";
   if (p.waitIo >= DISK_WAIT) return "disk";
   if (p.rx + p.tx >= NETWORK_BUSY) return "network";
@@ -33,13 +36,13 @@ function causeOf(p, cores) {
   return "mixed";
 }
 
-/** A key of LIMITS, or null when the step is too short to tell. */
-export function limitOf(points, cores) {
+/** A key of LIMITS, or null when the step is too short to tell. `runner` holds cores and memTotal. */
+export function limitOf(points, runner) {
   const time = points.reduce((sum, p) => sum + p.dt, 0);
   if (time < MIN_MS) return null;
   const covered = {};
   for (const p of points) {
-    const cause = causeOf(p, cores);
+    const cause = causeOf(p, runner);
     covered[cause] = (covered[cause] ?? 0) + p.dt;
   }
   const [cause, ms] = Object.entries(covered).sort((a, b) => b[1] - a[1])[0];

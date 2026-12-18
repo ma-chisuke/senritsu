@@ -1,5 +1,6 @@
 import { bytes, duration, escapeHtml, percent } from "./format.js";
 import { limitLabel, limitOf } from "./limit.js";
+import { alongside } from "./overlap.js";
 import { pointsIn, summarize } from "./stats.js";
 
 const BLOCKS = "▁▂▃▄▅▆▇█";
@@ -40,8 +41,9 @@ export function renderSummary(data, reportUrl, jsonUrl = "") {
   lines.push(facts.join(" · "), "");
   if (lowDisk(data)) lines.push("> [!WARNING]", "> The disk ran low on space.", "");
 
+  const along = alongside(steps);
   const rows = steps
-    .map((s) => ({ ...s, points: pointsIn(points, s.start, s.end) }))
+    .map((s, i) => ({ ...s, together: along[i].length > 0, points: pointsIn(points, s.start, s.end) }))
     .filter((s) => s.points.length > 0);
   if (rows.length > 0) {
     lines.push(
@@ -51,8 +53,11 @@ export function renderSummary(data, reportUrl, jsonUrl = "") {
     for (const s of rows) {
       const v = summarize(s.points);
       lines.push(
-        `| ${s.failed ? "❌ " : ""}${cell(s.name)} | ${duration(s.end - s.start)} | ${limitLabel(limitOf(s.points, cores))} | ${percent(v.cpuMean)} / ${percent(v.cpuMax)} | \`${sparkline(s.points.map((p) => p.cpu))}\` | ${bytes(v.memMax)} | ${bytes(v.rx)} | ${bytes(v.write)} |`,
+        `| ${s.failed ? "❌ " : ""}${cell(s.name)}${s.together ? " ∥" : ""} | ${duration(s.end - s.start)} | ${limitLabel(limitOf(s.points, data))} | ${percent(v.cpuMean)} / ${percent(v.cpuMax)} | \`${sparkline(s.points.map((p) => p.cpu))}\` | ${bytes(v.memMax)} | ${bytes(v.rx)} | ${bytes(v.write)} |`,
       );
+    }
+    if (rows.some((s) => s.together)) {
+      lines.push("", "∥ Ran at the same time as other steps. Its figures are for the whole runner, so they include theirs.");
     }
     const hidden = steps.length - rows.length;
     if (hidden > 0) lines.push("", `${hidden} steps were too short to measure.`);

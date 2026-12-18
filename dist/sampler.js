@@ -80,9 +80,10 @@ var read = (path) => {
     return "";
   }
 };
-var top = read("/proc/self/cgroup").match(/^0::(\/[^/\n]+)/m)?.[1];
-var pressure = top && read(`/sys/fs/cgroup${top}/io.pressure`) ? top : null;
-var pressureFile = (key) => pressure ? `/sys/fs/cgroup${pressure}/${key}.pressure` : `/proc/pressure/${key}`;
+var top = read("/proc/self/cgroup").match(/^0::(\/[^/\n]*)/m)?.[1];
+var dir = (cgroup) => `/sys/fs/cgroup${cgroup === "/" ? "" : cgroup}`;
+var pressure = top && read(`${dir(top)}/io.pressure`) ? top : null;
+var pressureFile = (key) => pressure ? `${dir(pressure)}/${key}.pressure` : `/proc/pressure/${key}`;
 function space() {
   try {
     return statfsSync(workspace);

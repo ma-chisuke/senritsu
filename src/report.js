@@ -2,6 +2,7 @@
 import { renderChart } from "./chart.js";
 import { bytes, duration, escapeHtml, percent } from "./format.js";
 import { LIMITS, limitLabel, limitOf } from "./limit.js";
+import { alongside } from "./overlap.js";
 import { pointsIn, summarize } from "./stats.js";
 import { diskFact, lowDisk } from "./summary.js";
 
@@ -44,12 +45,13 @@ line.s1,line.s2,line.s3{stroke-width:2}
 .cross{stroke:var(--ink2);pointer-events:none}
 .selection{fill:var(--s1);opacity:.15;pointer-events:none}
 #tip{position:fixed;z-index:1;pointer-events:none;background:var(--surface);border:1px solid var(--grid);border-radius:8px;padding:8px 12px;max-width:320px;box-shadow:0 4px 16px #0003;font-size:13px}
-#tip strong{overflow-wrap:anywhere}
+#tip strong{display:block;overflow-wrap:anywhere}
 #tip .row{display:flex;align-items:center;gap:8px}
 #tip b{font-weight:600;min-width:72px;font-variant-numeric:tabular-nums}
 #tip span{color:var(--ink2)}
 .key{width:12px;height:2px;background:var(--s1)}.k2{background:var(--s2)}.k3{background:var(--s3)}
 .help{margin:16px 0 0;padding:0 12px;list-style:none;font-size:13px}
+.with{display:block;font-size:12px}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
 th{font-weight:600;color:var(--ink2);text-align:right;white-space:nowrap}
 td{text-align:right;white-space:nowrap}
@@ -63,19 +65,23 @@ html:not(.js) td button{pointer-events:none}
 
 function table(data) {
   const found = new Set();
+  const along = alongside(data.steps);
   const rows = data.steps.map((s, i) => {
     const points = pointsIn(data.points, s.start, s.end);
     const v = summarize(points);
-    const limit = limitOf(points, data.cores);
+    const limit = limitOf(points, data);
     if (limit) found.add(limit);
     const cells = v
       ? [percent(v.cpuMean), percent(v.cpuMax), bytes(v.memMax), bytes(v.rx), bytes(v.tx), bytes(v.read), bytes(v.write)]
       : Array(7).fill("–");
-    return `<tr><td class="muted">${i + 1}</td><td><button type="button" data-step="${i}">${s.failed ? "✕ Failed: " : ""}${escapeHtml(s.name)}</button></td><td>${escapeHtml(duration(s.end - s.start))}</td><td>${limitLabel(limit)}</td>${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`;
+    return `<tr><td class="muted">${i + 1}</td><td><button type="button" data-step="${i}">${s.failed ? "✕ Failed: " : ""}${escapeHtml(s.name)}</button>${along[i].length > 0 ? `<span class="with muted">with ${along[i].map((j) => j + 1).join(", ")}</span>` : ""}</td><td>${escapeHtml(duration(s.end - s.start))}</td><td>${limitLabel(limit)}</td>${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`;
   });
   const help = Object.keys(LIMITS)
     .filter((key) => found.has(key))
     .map((key) => `<li><strong>${LIMITS[key].label}</strong>: ${LIMITS[key].help}</li>`);
+  if (along.some((a) => a.length > 0)) {
+    help.push("<li><strong>with</strong>: the step ran at the same time as the steps listed, and its figures are for the whole runner, so they include theirs</li>");
+  }
   return `<table><thead><tr><th>#</th><th>Step</th><th>Time</th><th>Limited by</th><th>CPU avg</th><th>CPU max</th><th>Memory max</th><th>Downloaded</th><th>Uploaded</th><th>Disk read</th><th>Disk written</th></tr></thead><tbody>${rows.join("")}</tbody></table>${help.length > 0 ? `<ul class="help muted">${help.join("")}</ul>` : ""}`;
 }
 

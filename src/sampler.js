@@ -14,10 +14,12 @@ const read = (path) => {
 
 // Wait times for the whole machine include the kernel's own threads, such as the one that writes
 // cached files out to disk long after a step wrote them. The top cgroup that the runner is in, such
-// as /system.slice, leaves them out but keeps the containers that Docker starts there.
-const top = read("/proc/self/cgroup").match(/^0::(\/[^/\n]+)/m)?.[1];
-const pressure = top && read(`/sys/fs/cgroup${top}/io.pressure`) ? top : null;
-const pressureFile = (key) => (pressure ? `/sys/fs/cgroup${pressure}/${key}.pressure` : `/proc/pressure/${key}`);
+// as /system.slice, leaves them out but keeps the containers that Docker starts there. In a job
+// container, the container's own cgroup shows as "/".
+const top = read("/proc/self/cgroup").match(/^0::(\/[^/\n]*)/m)?.[1];
+const dir = (cgroup) => `/sys/fs/cgroup${cgroup === "/" ? "" : cgroup}`;
+const pressure = top && read(`${dir(top)}/io.pressure`) ? top : null;
+const pressureFile = (key) => (pressure ? `${dir(pressure)}/${key}.pressure` : `/proc/pressure/${key}`);
 
 function space() {
   try {

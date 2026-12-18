@@ -1,6 +1,7 @@
 // The numbers behind the report, for scripts and AI agents. Field names carry their units, so the
 // file can be read without this code.
 import { LIMITS, limitOf } from "./limit.js";
+import { alongside } from "./overlap.js";
 import { pointsIn, summarize } from "./stats.js";
 
 export const FORMAT = "senritsu/2";
@@ -11,10 +12,12 @@ const DEFINITIONS = {
   waitDiskPercent: "Share of the time in which at least one task was waiting for the disk.",
   waitMemoryPercent: "Share of the time in which at least one task was waiting for memory to be freed.",
   waitScope:
-    "Where wait times were read: a cgroup such as /system.slice (the runner and Docker's containers, without the kernel's own threads), or system for the whole machine.",
+    "Where wait times were read: a cgroup such as /system.slice (the runner and Docker's containers, without the kernel's own threads), / for the job's own container, or system for the whole machine.",
   memoryUsedBytes: "MemTotal minus MemAvailable.",
   diskUsedBytes: "Used space on the disk that holds the workspace.",
   diskUsedChangeBytes: "How much the used disk space grew during the step. Negative when files were deleted.",
+  ranWithSteps:
+    "Numbers of the steps that ran at the same time as this one, as background steps or in a parallel group. The figures of such a step are for the whole runner, so they include those steps' use.",
   overhead: "What senritsu's own sampler used while the steps ran. samplerNice is its scheduling priority: 19 is the lowest.",
   samples: "One row per sampling interval. startSeconds counts from the start of the job.",
   limitedBy: Object.fromEntries(Object.entries(LIMITS).map(([key, l]) => [key, l.help])),
@@ -31,7 +34,7 @@ function meanOf(points, key) {
   return time > 0 ? known.reduce((sum, p) => sum + p[key] * p.dt, 0) / time : null;
 }
 
-function stepRow(s, i, data) {
+function stepRow(s, i, data, along) {
   const points = pointsIn(data.points, s.start, s.end);
   const v = summarize(points);
   // Measured from the sample just before the step, so that its first second counts too.
@@ -45,8 +48,9 @@ function stepRow(s, i, data) {
     startSeconds: r1((s.start - data.start) / 1000),
     seconds: r1((s.end - s.start) / 1000),
     failed: s.failed,
+    ranWithSteps: along[i].map((j) => j + 1),
     samples: points.length,
-    limitedBy: limitOf(points, data.cores),
+    limitedBy: limitOf(points, data),
     cpuMeanPercent: r1(v?.cpuMean),
     cpuMaxPercent: r1(v?.cpuMax),
     memoryMaxBytes: whole(v?.memMax),
@@ -62,6 +66,7 @@ function stepRow(s, i, data) {
 }
 
 export function toJson(data) {
+  const along = alongside(data.steps);
   return {
     format: FORMAT,
     job: data.job,
@@ -79,7 +84,7 @@ export function toJson(data) {
       waitScope: data.pressure ?? "system",
     },
     overhead: data.overhead ?? null,
-    steps: data.steps.map((s, i) => stepRow(s, i, data)),
+    steps: data.steps.map((s, i) => stepRow(s, i, data, along)),
     samples: data.points.map((p) => ({
       startSeconds: r1((p.t - p.dt - data.start) / 1000),
       seconds: r1(p.dt / 1000),

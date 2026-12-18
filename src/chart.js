@@ -1,6 +1,7 @@
 // Draws the timeline as an SVG string. Used by the post step (so the report works without
 // JavaScript) and by the browser (to zoom and to fit the window).
 import { bytes, duration, escapeHtml, percent } from "./format.js";
+import { lanes } from "./overlap.js";
 
 export const LEFT = 68;
 export const RIGHT = 16;
@@ -134,12 +135,13 @@ function fitLabel(step, index, room) {
 export function layout(data, width, from = data.start, to = data.end) {
   const plot = width - LEFT - RIGHT;
   const span = Math.max(1, to - from);
+  const top = STRIP_TOP + lanes(data.steps).count * STRIP_HEIGHT;
   return {
     plot,
     x: (t) => LEFT + ((t - from) / span) * plot,
     time: (x) => from + ((x - LEFT) / plot) * span,
-    top: STRIP_TOP + STRIP_HEIGHT,
-    bottom: STRIP_TOP + STRIP_HEIGHT + panels(data).length * (PANEL_GAP + PANEL_HEIGHT),
+    top,
+    bottom: top + panels(data).length * (PANEL_GAP + PANEL_HEIGHT),
   };
 }
 
@@ -150,21 +152,26 @@ export function renderChart(data, { width, from = data.start, to = data.end }) {
   const out = [];
   const f = (n) => n.toFixed(1);
 
-  // Steps: one block each, with its column running down through every panel.
+  // Steps: one block each. Steps that run at the same time get rows of their own. Every other step
+  // of the first row has its column shaded down through every panel.
+  const { lane } = lanes(data.steps);
+  let firstRow = 0;
+  const shaded = lane.map((n) => n === 0 && firstRow++ % 2 === 1);
   data.steps.forEach((s, i) => {
     if (s.end <= from || s.start >= to) return;
     const a = clampX(s.start);
     const w = Math.max(1, clampX(s.end) - a);
-    if (i % 2 === 1) {
+    const y = STRIP_TOP + lane[i] * STRIP_HEIGHT;
+    if (shaded[i]) {
       out.push(`<rect class="band" x="${f(a)}" y="${top}" width="${f(w)}" height="${bottom - top}"/>`);
     }
     const block = w > 4 ? w - 2 : w;
     const label = fitLabel(s, i, block - 12);
     out.push(
       `<g class="step${s.failed ? " failed" : ""}" data-step="${i}"><title>${escapeHtml(s.name)} (${escapeHtml(duration(s.end - s.start))})</title>` +
-        `<rect x="${f(a)}" y="${STRIP_TOP}" width="${f(block)}" height="${STRIP_HEIGHT - 4}" rx="${block > 8 ? 4 : 0}"/>` +
+        `<rect x="${f(a)}" y="${y}" width="${f(block)}" height="${STRIP_HEIGHT - 4}" rx="${block > 8 ? 4 : 0}"/>` +
         (label
-          ? `<text x="${f(a + block / 2)}" y="${STRIP_TOP + 16}" text-anchor="middle">${escapeHtml(label)}</text>`
+          ? `<text x="${f(a + block / 2)}" y="${y + 16}" text-anchor="middle">${escapeHtml(label)}</text>`
           : "") +
         `</g>`,
     );
