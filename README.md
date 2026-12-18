@@ -7,7 +7,7 @@ Every step and every resource share one time axis, so you can see at a glance wh
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/report-dark.png">
-  <img alt="A report: the steps of a Go build run along the top, with CPU, memory, network, disk and wait time charts below them on the same time axis. CPU stays near 100% during the build, and tasks wait for the CPU." src="docs/report-light.png">
+  <img alt="A report: the steps of a Go build run along the top, with CPU, memory, network, disk, disk space and wait time charts below them on the same time axis. CPU stays near 100% during the build, and tasks wait for the CPU." src="docs/report-light.png">
 </picture>
 
 > [!NOTE]
@@ -40,7 +40,7 @@ Without it, the report still has the charts, but they are not divided into steps
 
 When the job ends, senritsu adds two things to the run:
 
-- **A table in the job summary** with the time, CPU, memory, network and disk use of each step, and what limited it.
+- **A table in the job summary** with the time, CPU, memory, network and disk use of each step, and what limited it. Above it is the free disk space at its lowest, with a warning when it fell below 5% of the disk or 1 GB.
 - **An HTML report**, linked from the summary. It opens in the browser without unzipping. Point at the charts to read the values, and select a step or drag across the charts to zoom in.
 
 The **Limited by** column names what held a step back for at least half of its time:
@@ -70,6 +70,8 @@ The report is an artifact of your own repository. senritsu sends nothing to any 
 
 - Only Linux runners are supported. On other runners, senritsu prints a warning and records nothing.
 - GitHub reports step times in whole seconds, so the line between two steps can be off by up to about a second. Steps shorter than a second are usually not measured, and their use is counted in a neighboring step.
+- Wait times are read for the runner's top cgroup, such as `/system.slice`. It holds the containers that Docker starts, but not the kernel's own threads, which write files out to disk long after a step wrote them. Where that cgroup cannot be read, the wait times are for the whole machine, and such late writes can make an idle step look limited by the disk.
+- The disk space is that of the disk that holds the workspace.
 - Steps that run at the same time overlap in the report, and their resource use cannot be told apart.
 - If the runner itself dies, for example when it runs out of memory, there is no report.
 
