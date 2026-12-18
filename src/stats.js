@@ -3,6 +3,7 @@
 export function readLog(text) {
   const samples = [];
   let self = null;
+  let meta = {};
   for (const line of text.split("\n")) {
     if (!line) continue;
     let row;
@@ -12,9 +13,10 @@ export function readLog(text) {
       continue; // The last line can be cut off when the sampler is killed.
     }
     if (row.self) self = row.self;
+    else if (row.meta) meta = row.meta;
     else samples.push(row);
   }
-  return { samples, self };
+  return { samples, self, meta };
 }
 
 const round = (v, digits = 1) => Number(v.toFixed(digits));
@@ -29,10 +31,10 @@ export function toPoints(samples) {
     if (dt <= 0) continue;
     const perSecond = (key) => Math.max(0, Math.round(((b[key] - a[key]) * 1000) / dt));
     const ticks = b.cpuTotal - a.cpuTotal;
-    const waiting = (key) =>
-      a.psi[key] === null || b.psi[key] === null
-        ? null
-        : round(Math.min(100, (b.psi[key] - a.psi[key]) / dt / 10));
+    const waiting = (key, scope = "system") => {
+      const [from, to] = [a.psi?.[scope]?.[key], b.psi?.[scope]?.[key]];
+      return from == null || to == null ? null : round(Math.min(100, (to - from) / dt / 10));
+    };
     points.push({
       t: b.t,
       dt,
@@ -45,6 +47,11 @@ export function toPoints(samples) {
       waitCpu: waiting("cpu"),
       waitMemory: waiting("memory"),
       waitIo: waiting("io"),
+      jobWaitCpu: waiting("cpu", "job"),
+      jobWaitMemory: waiting("memory", "job"),
+      jobWaitIo: waiting("io", "job"),
+      parentWaitIo: waiting("io", "parent"),
+      diskUsed: b.diskFree === null ? null : b.diskSize - b.diskFree,
     });
   }
   return points;

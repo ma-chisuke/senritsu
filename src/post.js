@@ -41,7 +41,7 @@ async function run() {
   if (!file) return;
   const now = Date.now();
   await stopSampler(Number(core.getState("pid")));
-  const { samples, self } = readLog(readFileSync(file, "utf8"));
+  const { samples, self, meta } = readLog(readFileSync(file, "utf8"));
   const points = toPoints(samples);
   if (points.length === 0) {
     core.warning("senritsu recorded no samples.");
@@ -70,6 +70,9 @@ async function run() {
     end: last.t,
     cores: last.cores,
     memTotal: last.memTotal,
+    diskSize: last.diskSize,
+    diskFreeMin: Math.min(...samples.map((s) => s.diskFree ?? Infinity)),
+    cgroup: meta.cgroup,
     points,
     steps,
     note,

@@ -12,9 +12,8 @@ const raw = (busy, idle, rx, sectors) => ({
   meminfo: "MemTotal:       1000 kB\nMemFree:  100 kB\nMemAvailable:    400 kB\n",
   net: `h\nh\n    lo: 999 0 0 0 0 0 0 0 999 0\n  eth0: ${rx} 0 0 0 0 0 0 0 10 0\n`,
   disk: `8 0 sda 1 0 ${sectors} 0 1 0 4 0 0 0 0\n8 1 sda1 1 0 ${sectors} 0 1 0 4 0 0 0 0\n`,
-  psiCpu: "some avg10=0.00 avg60=0.00 avg300=0.00 total=500000\n",
-  psiMemory: "",
-  psiIo: "",
+  pressure: { system: { cpu: "some avg10=0.00 avg60=0.00 avg300=0.00 total=500000\n", memory: "", io: "" } },
+  space: { bsize: 4096, blocks: 1000, bfree: 300, bavail: 200 },
 });
 
 test("turns counters into rates, without loopback and partitions", () => {
@@ -25,6 +24,8 @@ test("turns counters into rates, without loopback and partitions", () => {
   assert.equal(p.read, 2048);
   assert.equal(p.waitCpu, 0);
   assert.equal(p.waitMemory, null);
+  assert.equal(p.jobWaitIo, null);
+  assert.equal(p.diskUsed, 700 * 4096);
 });
 
 test("gives each point to the step that covers the middle of its interval", () => {

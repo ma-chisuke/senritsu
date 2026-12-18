@@ -1,7 +1,8 @@
 import { createRequire as __cr } from "node:module"; const require = __cr(import.meta.url);
 
 // src/sampler.js
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, statfsSync } from "node:fs";
+import { dirname } from "node:path";
 
 // src/proc.js
 var WHOLE_DISK = /^(sd[a-z]+|vd[a-z]+|xvd[a-z]+|nvme\d+n\d+)$/;
@@ -14,12 +15,19 @@ function parseSample(raw, t) {
     ...parseMeminfo(raw.meminfo),
     ...parseNet(raw.net),
     ...parseDisk(raw.disk),
-    psi: {
-      cpu: parsePressure(raw.psiCpu),
-      memory: parsePressure(raw.psiMemory),
-      io: parsePressure(raw.psiIo)
-    }
+    ...parseSpace(raw.space),
+    psi: Object.fromEntries(
+      Object.entries(raw.pressure ?? {}).map(([scope, files]) => [
+        scope,
+        { cpu: parsePressure(files.cpu), memory: parsePressure(files.memory), io: parsePressure(files.io) }
+      ])
+    )
   };
+}
+function parseSpace(s) {
+  if (!s) return { diskFree: null, diskSize: null };
+  const free = s.bavail * s.bsize;
+  return { diskFree: free, diskSize: (s.blocks - s.bfree) * s.bsize + free };
 }
 function parseStat(text) {
   const lines = text.split("\n");
@@ -65,7 +73,7 @@ function parsePressure(text) {
 }
 
 // src/sampler.js
-var [file, intervalMs] = [process.argv[2], Number(process.argv[3])];
+var [file, intervalMs, workspace] = [process.argv[2], Number(process.argv[3]), process.argv[4] || "/"];
 var read = (path) => {
   try {
     return readFileSync(path, "utf8");
@@ -73,15 +81,33 @@ var read = (path) => {
     return "";
   }
 };
+var cgroup = read("/proc/self/cgroup").match(/^0::(\/.*)$/m)?.[1];
+var scopes = { system: "/proc/pressure" };
+if (cgroup && cgroup !== "/" && read(`/sys/fs/cgroup${cgroup}/io.pressure`)) {
+  scopes.job = `/sys/fs/cgroup${cgroup}`;
+  if (dirname(cgroup) !== "/") scopes.parent = `/sys/fs/cgroup${dirname(cgroup)}`;
+}
+var pressureFile = (scope, key) => scope === "system" ? `/proc/pressure/${key}` : `${scopes[scope]}/${key}.pressure`;
+function space() {
+  try {
+    return statfsSync(workspace);
+  } catch {
+    return null;
+  }
+}
 function sample() {
   const raw = {
     stat: read("/proc/stat"),
     meminfo: read("/proc/meminfo"),
     net: read("/proc/net/dev"),
     disk: read("/proc/diskstats"),
-    psiCpu: read("/proc/pressure/cpu"),
-    psiMemory: read("/proc/pressure/memory"),
-    psiIo: read("/proc/pressure/io")
+    pressure: Object.fromEntries(
+      Object.keys(scopes).map((scope) => [
+        scope,
+        Object.fromEntries(["cpu", "memory", "io"].map((key) => [key, read(pressureFile(scope, key))]))
+      ])
+    ),
+    space: space()
   };
   appendFileSync(file, JSON.stringify(parseSample(raw, Date.now())) + "\n");
 }
@@ -92,5 +118,6 @@ process.on("SIGTERM", () => {
   appendFileSync(file, JSON.stringify({ self }) + "\n");
   process.exit(0);
 });
+appendFileSync(file, JSON.stringify({ meta: { cgroup: cgroup ?? null, scopes: Object.keys(scopes) } }) + "\n");
 sample();
 setInterval(sample, intervalMs);

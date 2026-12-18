@@ -19699,7 +19699,7 @@ try {
     const sampler = fileURLToPath(new URL("./sampler.js", import.meta.url));
     const child = spawn(
       process.execPath,
-      [sampler, file, String(Math.max(0.2, seconds) * 1e3)],
+      [sampler, file, String(Math.max(0.2, seconds) * 1e3), process.env.GITHUB_WORKSPACE ?? "/"],
       { detached: true, stdio: "ignore" }
     );
     child.unref();

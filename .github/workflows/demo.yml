@@ -11,7 +11,12 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: ma-chisuke/senritsu@main
+      # The action is checked out so that the demo runs the code of the branch it is started from.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .senritsu
+          persist-credentials: false
+      - uses: ./.senritsu
       - name: Idle for 8s
         run: sleep 8
       - name: One core for 10s
@@ -24,6 +29,10 @@ jobs:
         run: python3 -c "import time; b = bytearray(4 * 10**9); b[::4096] = b'x' * len(range(0, len(b), 4096)); time.sleep(8)"
       - name: Write 3 GB
         run: dd if=/dev/zero of="$RUNNER_TEMP/big" bs=1M count=3000 oflag=direct
+      - name: Write 3 GB through the cache
+        run: dd if=/dev/zero of="$RUNNER_TEMP/cached" bs=1M count=3000
+      - name: Idle after the cached write
+        run: sleep 10
       - name: Download about 1 GB
         run: for _ in 1 2 3 4 5; do curl -sSL -o /dev/null https://dl.google.com/go/go1.25.0.src.tar.gz -o /dev/null https://dl.google.com/go/go1.25.0.linux-amd64.tar.gz -o /dev/null https://dl.google.com/go/go1.25.0.windows-amd64.zip -o /dev/null https://dl.google.com/go/go1.25.0.darwin-arm64.tar.gz; done
   go-project:
@@ -36,26 +45,41 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: ma-chisuke/senritsu@main
+      # The action is checked out so that the demo runs the code of the branch it is started from.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .senritsu
+          persist-credentials: false
+      - uses: ./.senritsu
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ma-chisuke/kortopi
+          path: project
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ matrix.go }}
           cache: false
       - name: Download modules
+        working-directory: project
         run: go mod download
       - name: Build
+        working-directory: project
         run: go build ./...
       - name: Vet
+        working-directory: project
         run: go vet ./...
       - name: Compile tests
+        working-directory: project
         run: go test -run '^$' ./...
   without-permission:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: ma-chisuke/senritsu@main
+      # The action is checked out so that the demo runs the code of the branch it is started from.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .senritsu
+          persist-credentials: false
+      - uses: ./.senritsu
       - run: sleep 5

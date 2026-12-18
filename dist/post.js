@@ -97071,6 +97071,7 @@ var limitLabel = (limit) => limit ? LIMITS[limit].label : "\u2013";
 function readLog(text) {
   const samples = [];
   let self2 = null;
+  let meta = {};
   for (const line of text.split("\n")) {
     if (!line) continue;
     let row;
@@ -97080,9 +97081,10 @@ function readLog(text) {
       continue;
     }
     if (row.self) self2 = row.self;
+    else if (row.meta) meta = row.meta;
     else samples.push(row);
   }
-  return { samples, self: self2 };
+  return { samples, self: self2, meta };
 }
 var round = (v, digits = 1) => Number(v.toFixed(digits));
 function toPoints(samples) {
@@ -97094,7 +97096,10 @@ function toPoints(samples) {
     if (dt <= 0) continue;
     const perSecond = (key) => Math.max(0, Math.round((b[key] - a[key]) * 1e3 / dt));
     const ticks = b.cpuTotal - a.cpuTotal;
-    const waiting = (key) => a.psi[key] === null || b.psi[key] === null ? null : round(Math.min(100, (b.psi[key] - a.psi[key]) / dt / 10));
+    const waiting = (key, scope = "system") => {
+      const [from, to] = [a.psi?.[scope]?.[key], b.psi?.[scope]?.[key]];
+      return from == null || to == null ? null : round(Math.min(100, (to - from) / dt / 10));
+    };
     points.push({
       t: b.t,
       dt,
@@ -97106,7 +97111,12 @@ function toPoints(samples) {
       write: perSecond("write"),
       waitCpu: waiting("cpu"),
       waitMemory: waiting("memory"),
-      waitIo: waiting("io")
+      waitIo: waiting("io"),
+      jobWaitCpu: waiting("cpu", "job"),
+      jobWaitMemory: waiting("memory", "job"),
+      jobWaitIo: waiting("io", "job"),
+      parentWaitIo: waiting("io", "parent"),
+      diskUsed: b.diskFree === null ? null : b.diskSize - b.diskFree
     });
   }
   return points;
@@ -97344,7 +97354,7 @@ async function run() {
   if (!file) return;
   const now = Date.now();
   await stopSampler(Number(getState("pid")));
-  const { samples, self: self2 } = readLog(readFileSync2(file, "utf8"));
+  const { samples, self: self2, meta } = readLog(readFileSync2(file, "utf8"));
   const points = toPoints(samples);
   if (points.length === 0) {
     warning("senritsu recorded no samples.");
@@ -97369,6 +97379,9 @@ async function run() {
     end: last.t,
     cores: last.cores,
     memTotal: last.memTotal,
+    diskSize: last.diskSize,
+    diskFreeMin: Math.min(...samples.map((s) => s.diskFree ?? Infinity)),
+    cgroup: meta.cgroup,
     points,
     steps,
     note

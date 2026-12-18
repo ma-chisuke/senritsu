@@ -11,12 +11,21 @@ export function parseSample(raw, t) {
     ...parseMeminfo(raw.meminfo),
     ...parseNet(raw.net),
     ...parseDisk(raw.disk),
-    psi: {
-      cpu: parsePressure(raw.psiCpu),
-      memory: parsePressure(raw.psiMemory),
-      io: parsePressure(raw.psiIo),
-    },
+    ...parseSpace(raw.space),
+    psi: Object.fromEntries(
+      Object.entries(raw.pressure ?? {}).map(([scope, files]) => [
+        scope,
+        { cpu: parsePressure(files.cpu), memory: parsePressure(files.memory), io: parsePressure(files.io) },
+      ]),
+    ),
   };
+}
+
+// The free space is what an unprivileged process can still use, as `df` counts it.
+function parseSpace(s) {
+  if (!s) return { diskFree: null, diskSize: null };
+  const free = s.bavail * s.bsize;
+  return { diskFree: free, diskSize: (s.blocks - s.bfree) * s.bsize + free };
 }
 
 function parseStat(text) {
