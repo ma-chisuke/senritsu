@@ -12,12 +12,11 @@ export function parseSample(raw, t) {
     ...parseNet(raw.net),
     ...parseDisk(raw.disk),
     ...parseSpace(raw.space),
-    psi: Object.fromEntries(
-      Object.entries(raw.pressure ?? {}).map(([scope, files]) => [
-        scope,
-        { cpu: parsePressure(files.cpu), memory: parsePressure(files.memory), io: parsePressure(files.io) },
-      ]),
-    ),
+    psi: {
+      cpu: parsePressure(raw.psiCpu),
+      memory: parsePressure(raw.psiMemory),
+      io: parsePressure(raw.psiIo),
+    },
   };
 }
 

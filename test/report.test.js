@@ -5,14 +5,16 @@ import { limitOf } from "../src/limit.js";
 import { parseSample } from "../src/proc.js";
 import { pointsIn, readLog, summarize, toPoints } from "../src/stats.js";
 import { toSteps } from "../src/steps.js";
-import { renderSummary, sparkline } from "../src/summary.js";
+import { lowDisk, renderSummary, sparkline } from "../src/summary.js";
 
 const raw = (busy, idle, rx, sectors) => ({
   stat: `cpu  ${busy} 0 0 ${idle} 0 0 0 0 0 0\ncpu0 1 0 0 1 0 0 0 0 0 0\ncpu1 1 0 0 1 0 0 0 0 0 0\nintr 1`,
   meminfo: "MemTotal:       1000 kB\nMemFree:  100 kB\nMemAvailable:    400 kB\n",
   net: `h\nh\n    lo: 999 0 0 0 0 0 0 0 999 0\n  eth0: ${rx} 0 0 0 0 0 0 0 10 0\n`,
   disk: `8 0 sda 1 0 ${sectors} 0 1 0 4 0 0 0 0\n8 1 sda1 1 0 ${sectors} 0 1 0 4 0 0 0 0\n`,
-  pressure: { system: { cpu: "some avg10=0.00 avg60=0.00 avg300=0.00 total=500000\n", memory: "", io: "" } },
+  psiCpu: "some avg10=0.00 avg60=0.00 avg300=0.00 total=500000\n",
+  psiMemory: "",
+  psiIo: "",
   space: { bsize: 4096, blocks: 1000, bfree: 300, bavail: 200 },
 });
 
@@ -24,7 +26,6 @@ test("turns counters into rates, without loopback and partitions", () => {
   assert.equal(p.read, 2048);
   assert.equal(p.waitCpu, 0);
   assert.equal(p.waitMemory, null);
-  assert.equal(p.jobWaitIo, null);
   assert.equal(p.diskUsed, 700 * 4096);
 });
 
@@ -79,6 +80,18 @@ test("draws the wait times only when the kernel reports them", () => {
   const chart = (p) => renderChart({ ...job, points: [{ ...quiet, t: 1000, mem: 0, read: 0, write: 0, ...p }] }, { width: 1000 });
   assert.ok(chart({}).includes("Waiting for"));
   assert.ok(!chart({ waitIo: null }).includes("Waiting for"));
+});
+
+test("warns when the disk runs low, and draws its space only when it was measured", () => {
+  assert.equal(lowDisk({ diskSize: 150e9, diskFreeMin: 80e9 }), false);
+  assert.equal(lowDisk({ diskSize: 150e9, diskFreeMin: 5e9 }), true);
+  assert.equal(lowDisk({ diskSize: 10e9, diskFreeMin: 0.9e9 }), true);
+  assert.equal(lowDisk({ diskSize: null, diskFreeMin: null }), false);
+  const job = { start: 0, end: 1000, cores: 4, memTotal: 1, steps: [], diskSize: 150e9, diskFreeMin: 5e9 };
+  const point = { ...quiet, t: 1000, mem: 0, read: 0, write: 0, diskUsed: 145e9 };
+  assert.ok(renderChart({ ...job, points: [point] }, { width: 1000 }).includes("Free at the lowest: 5.0 GB"));
+  assert.ok(!renderChart({ ...job, points: [{ ...point, diskUsed: null }] }, { width: 1000 }).includes("Disk space"));
+  assert.ok(renderSummary({ ...job, job: "j", points: [point] }, "").includes("[!WARNING]"));
 });
 
 const hostile = `</script><img src=x onerror=alert(1)> | \`x\``;

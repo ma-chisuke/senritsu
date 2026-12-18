@@ -3,6 +3,7 @@ import { renderChart } from "./chart.js";
 import { bytes, duration, escapeHtml, percent } from "./format.js";
 import { LIMITS, limitLabel, limitOf } from "./limit.js";
 import { pointsIn, summarize } from "./stats.js";
+import { diskFact, lowDisk } from "./summary.js";
 
 const CSS = `
 :root{color-scheme:light;--page:#f7f7f7;--surface:#fff;--ink:#191919;--ink2:#666;--grid:#e6e6e6;--band:#19191909;--block:#e3e3e3;--block-hover:#d2d2d2;--s1:#257de0;--s2:#f47230;--s3:#00b894;--critical:#dc3c3d}
@@ -89,7 +90,8 @@ export function renderReport(data) {
 <style>${CSS}</style>
 <main>
 <h1>${escapeHtml(data.job)}</h1>
-<div class="muted"><a href="${escapeHtml(data.runUrl)}">${escapeHtml(data.repository)} · ${escapeHtml(data.workflow)}</a> · ${duration(data.end - data.start)} · ${data.cores} cores · ${bytes(data.memTotal)} memory</div>
+<div class="muted"><a href="${escapeHtml(data.runUrl)}">${escapeHtml(data.repository)} · ${escapeHtml(data.workflow)}</a> · ${duration(data.end - data.start)} · ${data.cores} cores · ${bytes(data.memTotal)} memory${diskFact(data) ? ` · ${diskFact(data)}` : ""}</div>
+${lowDisk(data) ? `<p class="note">The disk ran low on space.</p>` : ""}
 ${data.note ? `<p class="note">${escapeHtml(data.note)}</p>` : ""}
 <div class="bar"><button type="button" id="reset" disabled>Show all</button><span id="range" class="muted"></span></div>
 <div class="card"><div id="chart">${renderChart(data, { width: 1280 })}</div></div>

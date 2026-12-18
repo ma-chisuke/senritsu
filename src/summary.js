@@ -22,12 +22,22 @@ export function sparkline(values, width = SPARK_WIDTH) {
 // Step names can hold text from outside, such as a pull request title.
 const cell = (s) => escapeHtml(s.replace(/\s+/g, " ")).replace(/[|\\`*_[\]~$@#]/g, (c) => `&#${c.charCodeAt(0)};`);
 
+/** True when the free space fell below 5% of the disk, or below 1 GB on a small disk. */
+export const lowDisk = ({ diskFreeMin, diskSize }) =>
+  diskFreeMin !== null && diskFreeMin !== undefined && diskFreeMin < Math.max(1e9, diskSize * 0.05);
+
+export const diskFact = ({ diskFreeMin, diskSize }) =>
+  diskFreeMin === null || diskFreeMin === undefined
+    ? null
+    : `${bytes(diskSize)} disk, ${bytes(diskFreeMin)} free at the lowest`;
+
 export function renderSummary(data, reportUrl) {
   const { job, points, steps, cores, memTotal } = data;
   const lines = [`### ${cell(job)}`, ""];
-  const facts = [duration(data.end - data.start), `${cores} cores`, `${bytes(memTotal)} memory`];
+  const facts = [duration(data.end - data.start), `${cores} cores`, `${bytes(memTotal)} memory`, diskFact(data)].filter(Boolean);
   if (reportUrl) facts.unshift(`**[Open the timeline](${reportUrl})**`);
   lines.push(facts.join(" · "), "");
+  if (lowDisk(data)) lines.push("> [!WARNING]", "> The disk ran low on space.", "");
 
   const rows = steps
     .map((s) => ({ ...s, points: pointsIn(points, s.start, s.end) }))

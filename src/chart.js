@@ -59,6 +59,17 @@ export function panels(data) {
       ],
       format: rate,
     },
+    ...(data.points.every((p) => Number.isFinite(p.diskUsed))
+      ? [
+          {
+            title: "Disk space used",
+            series: [{ key: "diskUsed", label: "Disk space used" }],
+            max: data.diskSize,
+            format: bytes,
+            note: `Free at the lowest: ${bytes(data.diskFreeMin)}`,
+          },
+        ]
+      : []),
     ...(hasWaits(data) ? [WAITS] : []),
   ];
 }
@@ -204,5 +215,5 @@ export function renderChart(data, { width, from = data.start, to = data.end }) {
     );
   }
   const height = bottom + AXIS_HEIGHT;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="CPU, memory, network and disk use over time, divided by step. The table below sums up each step.">${out.join("")}<line class="cross" y1="${top}" y2="${bottom}" hidden=""/></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="CPU, memory, network, disk and wait times over time, divided by step. The table below sums up each step.">${out.join("")}<line class="cross" y1="${top}" y2="${bottom}" hidden=""/></svg>`;
 }

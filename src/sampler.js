@@ -1,5 +1,4 @@
 import { appendFileSync, readFileSync, statfsSync } from "node:fs";
-import { dirname } from "node:path";
 import { parseSample } from "./proc.js";
 
 const [file, intervalMs, workspace] = [process.argv[2], Number(process.argv[3]), process.argv[4] || "/"];
@@ -12,15 +11,12 @@ const read = (path) => {
   }
 };
 
-// Wait times are kept for the whole machine and for the cgroup that the steps run in. The kernel's own
-// threads, which write cached files out to disk, are only in the first.
-const cgroup = read("/proc/self/cgroup").match(/^0::(\/.*)$/m)?.[1];
-const scopes = { system: "/proc/pressure" };
-if (cgroup && cgroup !== "/" && read(`/sys/fs/cgroup${cgroup}/io.pressure`)) {
-  scopes.job = `/sys/fs/cgroup${cgroup}`;
-  if (dirname(cgroup) !== "/") scopes.parent = `/sys/fs/cgroup${dirname(cgroup)}`;
-}
-const pressureFile = (scope, key) => (scope === "system" ? `/proc/pressure/${key}` : `${scopes[scope]}/${key}.pressure`);
+// Wait times for the whole machine include the kernel's own threads, such as the one that writes
+// cached files out to disk long after a step wrote them. The top cgroup that the runner is in, such
+// as /system.slice, leaves them out but keeps the containers that Docker starts there.
+const top = read("/proc/self/cgroup").match(/^0::(\/[^/\n]+)/m)?.[1];
+const pressure = top && read(`/sys/fs/cgroup${top}/io.pressure`) ? top : null;
+const pressureFile = (key) => (pressure ? `/sys/fs/cgroup${pressure}/${key}.pressure` : `/proc/pressure/${key}`);
 
 function space() {
   try {
@@ -36,12 +32,9 @@ function sample() {
     meminfo: read("/proc/meminfo"),
     net: read("/proc/net/dev"),
     disk: read("/proc/diskstats"),
-    pressure: Object.fromEntries(
-      Object.keys(scopes).map((scope) => [
-        scope,
-        Object.fromEntries(["cpu", "memory", "io"].map((key) => [key, read(pressureFile(scope, key))])),
-      ]),
-    ),
+    psiCpu: read(pressureFile("cpu")),
+    psiMemory: read(pressureFile("memory")),
+    psiIo: read(pressureFile("io")),
     space: space(),
   };
   appendFileSync(file, JSON.stringify(parseSample(raw, Date.now())) + "\n");
@@ -55,6 +48,6 @@ process.on("SIGTERM", () => {
   process.exit(0);
 });
 
-appendFileSync(file, JSON.stringify({ meta: { cgroup: cgroup ?? null, scopes: Object.keys(scopes) } }) + "\n");
+appendFileSync(file, JSON.stringify({ meta: { pressure: pressure ?? "system" } }) + "\n");
 sample();
 setInterval(sample, intervalMs);
