@@ -27,13 +27,17 @@ Unit tests cannot check `/proc`, cgroups or wait times. Do this for any change t
 
 1. Push the branch and run `gh workflow run demo.yml --ref <branch>`. The demo checks the action out, so it runs the branch's code.
 2. List the artifacts with `gh api repos/ma-chisuke/senritsu/actions/runs/<run>/artifacts`, and fetch each with `gh api repos/ma-chisuke/senritsu/actions/artifacts/<id>/zip > <name>`. The files are not zipped, despite the path.
-3. In the `known-load` job, check `limitedBy` in the JSON:
-   - `idle`: "Idle for 8s" and "Hold 4 GB for 8s". Holding memory is not waiting for memory.
-   - `oneCore`: "One core for 10s".
-   - `someCores`: "Two cores for 10s".
-   - `cpu`: "All cores for 10s".
-   - `disk`: "Write 3 GB" and "Write 2 GB in a container".
-   - `network`: "Download about 1 GB".
+3. Check `limitedBy` in the JSON of each job:
+   - `known-load`, on an x64 and an ARM runner:
+     - `idle`: "Idle for 8s" and "Hold 4 GB for 8s". Holding memory is not waiting for memory.
+     - `oneCore`: "One core for 10s".
+     - `someCores`: "Two cores for 10s".
+     - `cpu`: "All cores for 10s".
+     - `disk`: "Write 3 GB" and "Write 2 GB in a container".
+     - `network`: "Download about 1 GB".
+   - `in-container`, a job in a container: `waitScope` is `/`, and "Idle while the kernel writes it out" is `idle`. The others are as in `known-load`.
+   - `out-of-memory`: `memory` for "Leave 300 MB of memory free for 10s". Do not make it use more memory than the runner has: that froze the runner for good in one run.
+   - `parallel-steps`: `cpu` for "All cores for 8s". In the report, the steps that ran together are on rows of their own, and the table marks them.
 
 The thresholds in `src/limit.js` come from these runs. Change them only together with demo results.
 

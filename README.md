@@ -53,7 +53,7 @@ The **Limited by** column names what held a step back for at least half of its t
 | One core | About one core was busy, so more cores would probably not help. |
 | Some cores | More than one core was busy, but not all of them, so more cores would probably not help. |
 | Disk | Tasks were waiting for the disk. |
-| Memory | Tasks were waiting for memory to be freed. |
+| Memory | Memory was almost used up, or tasks were waiting for it to be freed. |
 | Network? | The network was busy and nothing else was. This is a guess, because Linux does not measure waiting for the network. |
 | Runner idle | The step slept or waited for something outside the runner, such as a slow server. |
 | Mixed | No single cause covered half of the time. |
@@ -80,9 +80,10 @@ The report is an artifact of your own repository. senritsu sends nothing to any 
 
 - Only Linux runners are supported. On other runners, senritsu prints a warning and records nothing.
 - GitHub reports step times in whole seconds, so the line between two steps can be off by up to about a second. Steps shorter than a second are usually not measured, and their use is counted in a neighboring step.
-- Wait times are read for the runner's top cgroup, such as `/system.slice`. It holds the containers that Docker starts, but not the kernel's own threads, which write files out to disk long after a step wrote them. Where that cgroup cannot be read, the wait times are for the whole machine, and such late writes can make an idle step look limited by the disk.
+- Wait times are read for the runner's top cgroup, such as `/system.slice`. It holds the containers that Docker starts, but not the kernel's own threads, which write files out to disk long after a step wrote them. In a job that runs in a container (`container:`), they are read for that container. Where no such cgroup can be read, the wait times are for the whole machine, and such late writes can make an idle step look limited by the disk.
+- Memory is that of the whole runner. A memory limit on a container that a step starts, such as `docker run --memory`, is not seen, and a step that runs out of memory inside such a container can look like "Runner idle".
 - The disk space is that of the disk that holds the workspace.
-- Steps that run at the same time overlap in the report, and their resource use cannot be told apart.
+- Steps that run at the same time, as background steps or in a parallel group, get rows of their own on the timeline. Their resource use cannot be told apart, so the figures of such a step are for the whole runner. The table marks them, and the JSON lists them in `ranWithSteps`.
 - If the runner itself dies, for example when it runs out of memory, there is no report.
 
 A problem in senritsu never fails your job: it ends as a warning.
