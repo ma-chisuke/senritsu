@@ -5,7 +5,10 @@ permissions:
   contents: read
 jobs:
   known-load:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -85,3 +88,95 @@ jobs:
           persist-credentials: false
       - uses: ./.senritsu
       - run: sleep 5
+  in-container:
+    runs-on: ubuntu-latest
+    container: ubuntu:24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      # The action is checked out so that the demo runs the code of the branch it is started from.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .senritsu
+          persist-credentials: false
+      - uses: ./.senritsu
+      - name: Show the cgroup
+        run: cat /proc/self/cgroup; ls /sys/fs/cgroup | head -50; cat /sys/fs/cgroup/io.pressure || true
+      - name: Idle for 8s
+        run: sleep 8
+      - name: One core for 10s
+        run: timeout 10 sh -c 'while :; do :; done' || true
+      - name: Write 3 GB
+        run: dd if=/dev/zero of="$RUNNER_TEMP/big" bs=1M count=3000 oflag=direct
+      - name: Write 3 GB to the page cache
+        run: dd if=/dev/zero of="$RUNNER_TEMP/cached" bs=1M count=3000
+      - name: Idle while the kernel writes it out
+        run: sleep 10
+  out-of-memory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    env:
+      # Touches every page of a buffer again and again, so that pages are swapped in and out.
+      TOUCH: |
+        import sys, time
+        size = int(sys.argv[1])
+        try:
+            open("/proc/self/oom_score_adj", "w").write("1000")
+        except OSError:
+            pass
+        b = bytearray(size)
+        end = time.time() + 15
+        while time.time() < end:
+            b[::4096] = b"x" * len(range(0, size, 4096))
+    steps:
+      # The action is checked out so that the demo runs the code of the branch it is started from.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .senritsu
+          persist-credentials: false
+      - uses: ./.senritsu
+      - name: Show memory and swap
+        run: free -m; swapon --show; cat /proc/pressure/memory
+      - name: Pull an image
+        run: docker pull python:3.13-slim
+      - name: Use 2 GB in a container limited to 1 GB
+        continue-on-error: true
+        run: docker run --rm --memory=1g --memory-swap=4g python:3.13-slim python -c "$TOUCH" "$((2 << 30))"
+      - name: Use 2 GB more than the runner has
+        continue-on-error: true
+        run: timeout 120 python3 -c "$TOUCH" "$(( $(awk '/MemTotal/ {print $2}' /proc/meminfo) * 1024 + (2 << 30) ))"
+  parallel-steps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      # The action is checked out so that the demo runs the code of the branch it is started from.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .senritsu
+          persist-credentials: false
+      - uses: ./.senritsu
+      - name: Idle for 4s
+        run: sleep 4
+      - parallel:
+          - name: One core for 10s, in parallel
+            run: timeout 10 sh -c 'while :; do :; done' || true
+          - name: Write 2 GB, in parallel
+            run: dd if=/dev/zero of="$RUNNER_TEMP/big" bs=1M count=2000 oflag=direct
+      - name: Sleep 20s in the background
+        id: sleeper
+        background: true
+        run: sleep 20
+      - name: All cores for 8s
+        run: |
+          for _ in $(seq "$(nproc)"); do timeout 8 sh -c 'while :; do :; done' & done
+          wait
+      - name: Wait for the sleep
+        wait: sleeper
