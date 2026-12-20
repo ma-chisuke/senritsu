@@ -49,7 +49,7 @@ The thresholds in `src/limit.js` come from these runs. Change them only together
 
 ## Documentation
 
-- README.md and README.ja.md say the same things. Change both.
+- README.md and README.ja.md say the same things. Change both. The same goes for SECURITY.md and SECURITY.ja.md.
 - `docs/report-light.png` and `docs/report-dark.png` show a report from a real demo run, never made-up data. Redraw them when the report's look changes.
 - The READMEs link to a sample report at https://ma-chisuke.github.io/senritsu/. A demo run on `main` publishes it from its `node-project` job, so it is never made-up data either. The run before a release renews it.
 - Text that users read is in short, plain sentences. This covers the READMEs, the summary, the report and warnings.
