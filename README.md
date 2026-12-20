@@ -21,7 +21,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: ma-chisuke/senritsu@v1.0.0
+      - uses: ma-chisuke/senritsu@v1.0.1
       # your usual steps
 ```
 
