@@ -7,6 +7,7 @@ senritsu is a GitHub Action. While a job runs, a background process reads `/proc
 - `npm ci` installs the dependencies.
 - `npm test` runs the unit tests in `test/`. Run it before every commit.
 - `npm run build` bundles `src/` into `dist/`. Run it after any change in `src/`, and commit `dist/` in the same commit. CI fails when `dist/` does not match the source.
+- `overrides` in `package.json` replaces the `glob` that `archiver-utils` asks for, version 10, with a version that has no known vulnerabilities. `@actions/artifact` brings `archiver-utils` in, and its latest version still asks for `glob` 10. Nothing calls that `glob` when a report is uploaded, but it is bundled into `dist/post.js`. Remove the override once `npm ls glob` shows a fixed version without it.
 
 ## Rules that follow from what the action is for
 

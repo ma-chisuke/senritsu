@@ -15,5 +15,10 @@
   },
   "devDependencies": {
     "esbuild": "^0.28.2"
+  },
+  "overrides": {
+    "archiver-utils": {
+      "glob": "^15.0.9"
+    }
   }
 }
