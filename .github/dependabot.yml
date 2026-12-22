@@ -1,0 +1,26 @@
+# Dependabot proposes newer versions of the actions in the workflows and of the npm packages.
+# It waits 7 days after a release, so that a broken or malicious one is likely found first.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    # Minor and patch updates come in one pull request, so dist/ is rebuilt once.
+    # Each major update comes in a pull request of its own.
+    groups:
+      npm:
+        patterns: ["*"]
+        update-types: [minor, patch]

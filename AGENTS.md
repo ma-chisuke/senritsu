@@ -55,6 +55,13 @@ The thresholds in `src/limit.js` come from these runs. Change them only together
 - The READMEs link to a sample report at https://ma-chisuke.github.io/senritsu/. A demo run on `main` publishes it from its `node-project` job, so it is never made-up data either. The run before a release renews it.
 - Text that users read is in short, plain sentences. This covers the READMEs, the summary, the report and warnings.
 
+## Dependency updates
+
+- `.github/dependabot.yml` makes Dependabot propose updates once a month. It waits 7 days after a release before it proposes it. The actions in the workflows come in one pull request. npm's minor and patch updates come in another, and each npm major update in one of its own.
+- An npm update can change `dist/`, and then CI fails on its pull request. Check out the branch, run `npm ci`, `npm test` and `npm run build`, and push the new `dist/` to the branch.
+- Only the demo runs the updated actions in `demo.yml` and the updated `dist/` on real runners, so run it on the branch before the pull request is merged. Check that every job succeeded. For an npm update, also compare the sampler's cost with the last demo run of `main`.
+- After an update of `@actions/artifact`, check whether the `glob` override in `package.json` can go, as the Commands section says.
+
 ## Pull requests and releases
 
 - Change `main` only through pull requests. Write commit messages with an imperative subject line and a body that says why.
